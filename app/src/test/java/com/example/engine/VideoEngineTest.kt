@@ -1,0 +1,160 @@
+package com.example.engine
+
+import com.example.core.model.AspectRatio
+import com.example.core.model.ColorGrading
+import com.example.core.model.CustomCanvasPreset
+import com.example.core.model.FilterType
+import com.example.core.model.Keyframe
+import com.example.core.model.Project
+import com.example.core.model.SpeedCurveType
+import com.example.core.model.VideoClip
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VideoEngineTest {
+
+  @Test
+  fun testTimecodeFormatting() {
+    val ms = 65500L // 1 minute, 5 seconds, 15 frames at 30fps
+    val tc = VideoEngine.formatTimecode(ms, 30)
+    assertEquals("01:05:15", tc)
+  }
+
+  @Test
+  fun testResolveActiveClip() {
+    val clips = listOf(
+      VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 5000L, trimStartMs = 0L, trimEndMs = 5000L),
+      VideoClip(id = "c2", uri = "uri2", title = "Clip 2", sourceDurationMs = 6000L, trimStartMs = 0L, trimEndMs = 6000L)
+    )
+
+    val state1 = VideoEngine.resolveActiveClip(clips, 2000L)
+    assertNotNull(state1)
+    assertEquals("c1", state1!!.clip.id)
+    assertEquals(2000L, state1.localTimeMs)
+
+    val state2 = VideoEngine.resolveActiveClip(clips, 7000L)
+    assertNotNull(state2)
+    assertEquals("c2", state2!!.clip.id)
+    assertEquals(2000L, state2.localTimeMs)
+  }
+
+  @Test
+  fun testSplitAndMergeClipRoundTrip() {
+    val clips = listOf(
+      VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
+    )
+
+    val splitClips = VideoEngine.splitClipAtPlayhead(clips, 4000L)
+    assertEquals(2, splitClips.size)
+    assertEquals(4000L, splitClips[0].trimEndMs)
+    assertEquals(4000L, splitClips[1].trimStartMs)
+
+    val merged = VideoEngine.mergeWithNextClip(splitClips, splitClips[0].id)
+    assertEquals(1, merged.size)
+    assertEquals(0L, merged[0].trimStartMs)
+    assertEquals(10000L, merged[0].trimEndMs)
+  }
+
+  @Test
+  fun testFreezeFrameAndReversePlayback() {
+    val clip = VideoClip(
+      id = "c1",
+      uri = "uri1",
+      title = "Action",
+      sourceDurationMs = 8000L,
+      trimStartMs = 0L,
+      trimEndMs = 8000L,
+      isReversed = true
+    )
+    val revState = VideoEngine.resolveActiveClip(listOf(clip), 2000L)!!
+    assertEquals(6000L, revState.localTimeMs)
+
+    val withFreeze = VideoEngine.createFreezeFrame(listOf(clip), 2000L)
+    assertEquals(2, withFreeze.size)
+    assertTrue(withFreeze[1].isFreezeFrame)
+    assertEquals(3000L, withFreeze[1].effectiveDurationMs)
+  }
+
+  @Test
+  fun testKeyframeInterpolationAndSpeedCurve() {
+    val clip = VideoClip(
+      id = "c1",
+      uri = "uri1",
+      title = "Animated",
+      sourceDurationMs = 4000L,
+      trimStartMs = 0L,
+      trimEndMs = 4000L,
+      speedCurve = SpeedCurveType.HERO_RAMP,
+      keyframes = listOf(
+        Keyframe(localTimeMs = 0L, scale = 1.0f, opacity = 0.0f),
+        Keyframe(localTimeMs = 2000L, scale = 2.0f, opacity = 1.0f)
+      )
+    )
+
+    val mid = VideoEngine.resolveActiveClip(listOf(clip), 1000L)!!
+    assertEquals(1.5f, mid.interpolatedScale, 0.05f)
+    assertEquals(0.5f, mid.interpolatedOpacity, 0.05f)
+  }
+
+  @Test
+  fun testTrimAndMoveClip() {
+    val c1 = VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
+    val c2 = VideoClip(id = "c2", uri = "uri2", title = "Clip 2", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
+
+    val trimmed = VideoEngine.trimClip(listOf(c1, c2), "c1", newTrimStartMs = 1500L, newTrimEndMs = 8000L)
+    assertEquals(6500L, trimmed[0].effectiveDurationMs)
+
+    val reordered = VideoEngine.moveClip(trimmed, 0, 1)
+    assertEquals("c2", reordered[0].id)
+    assertEquals("c1", reordered[1].id)
+  }
+
+  @Test
+  fun testColorMatrixAndMedia3Effects() {
+    val grading = ColorGrading(
+      exposure = 0.2f,
+      brightness = 0.1f,
+      contrast = 1.25f,
+      saturation = 1.3f,
+      vibrance = 0.2f,
+      temperature = -0.2f,
+      hue = 15f
+    )
+    val cm = FilterEngine.calculateColorMatrix(FilterType.KODAK_PORTRA, grading)
+    assertEquals(20, cm.values.size)
+    assertTrue(cm.values[0] > 0f)
+
+    val glEffects = FilterEngine.buildMedia3ColorEffects(FilterType.KODAK_PORTRA, grading)
+    assertTrue(glEffects.size >= 3)
+  }
+
+  @Test
+  fun testCustomCanvasAndExportPresets() {
+    val custom = CustomCanvasPreset(name = "Ultra", width = 1080, height = 1350)
+    assertEquals("4:5", custom.aspectLabel)
+
+    val presets = ExportSettings.presetsFor(1080, 1920)
+    assertEquals(5, presets.size)
+    assertEquals(480, presets.first().width)
+    assertEquals(2160, presets.last().width)
+
+    val est = ExportEngine.estimateFileSizeMb(10f, 16f, 320)
+    assertTrue(est > 15f && est < 25f)
+  }
+
+  @Test
+  fun testProjectDurationCalculation() {
+    val project = Project(
+      name = "Test Project",
+      aspectRatio = AspectRatio.RATIO_9_16,
+      videoClips = listOf(
+        VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 4000L, trimStartMs = 0L, trimEndMs = 4000L, speed = 1.0f),
+        VideoClip(id = "c2", uri = "uri2", title = "Clip 2", sourceDurationMs = 6000L, trimStartMs = 0L, trimEndMs = 6000L, speed = 2.0f)
+      )
+    )
+    assertEquals(7000L, project.totalDurationMs)
+    assertEquals(4, project.tracks.size)
+  }
+}

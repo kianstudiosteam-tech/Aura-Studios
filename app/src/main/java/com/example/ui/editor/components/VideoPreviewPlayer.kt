@@ -1,0 +1,644 @@
+package com.example.ui.editor.components
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.example.core.effects.EffectCatalog
+import com.example.core.model.AspectRatio
+import com.example.core.model.FilterType
+import com.example.core.model.MaskType
+import com.example.core.model.Project
+import com.example.core.model.TextAlignMode
+import com.example.core.model.TextAnimType
+import com.example.core.model.TransitionType
+import com.example.core.model.VideoEffectItem
+import com.example.engine.EffectCanvasRenderer
+import com.example.engine.EffectCanvasRenderer.drawAuraEffects
+import com.example.engine.EffectEngine
+import com.example.engine.FilterEngine
+import com.example.engine.VideoEngine
+import com.example.ui.components.TimecodeBadge
+import com.example.ui.theme.AccentAmber
+import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.StudioCardBorder
+import com.example.ui.theme.StudioFontCatalog
+import com.example.ui.theme.StudioSurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import kotlin.math.sin
+
+@OptIn(UnstableApi::class)
+@Composable
+fun VideoPreviewPlayer(
+  project: Project,
+  playheadMs: Long,
+  isPlaying: Boolean,
+  beforeAfterCompare: Boolean,
+  compareSplitFraction: Float,
+  isFullscreen: Boolean,
+  previewQuality: String,
+  onToggleCompare: () -> Unit,
+  onToggleFullscreen: () -> Unit,
+  onCycleQuality: () -> Unit,
+  onChangeAspectRatio: (AspectRatio) -> Unit,
+  modifier: Modifier = Modifier,
+  previewEffect: VideoEffectItem? = null,
+  hardwareAcceleration: Boolean = true
+) {
+  val context = LocalContext.current
+  val activeState = remember(project.videoClips, playheadMs) {
+    VideoEngine.resolveActiveClip(project.videoClips, playheadMs)
+  }
+  val activeClip = activeState?.clip
+  val aspectFloat = project.effectiveAspectRatioFloat.coerceIn(0.35f, 2.6f)
+  val qualityFactor = remember(previewQuality) {
+    EffectCanvasRenderer.particleFactorForQuality(previewQuality)
+  }
+
+  val isRealDeviceMedia = activeClip != null && !activeClip.uri.startsWith("sample://")
+
+  // Real ExoPlayer instance for imported device video clips
+  val exoPlayer = remember(context) {
+    ExoPlayer.Builder(context).build().apply {
+      repeatMode = Player.REPEAT_MODE_OFF
+      volume = 0.8f
+    }
+  }
+  DisposableEffect(exoPlayer) {
+    onDispose { exoPlayer.release() }
+  }
+
+  val grading = activeClip?.resolvedColorGrading()
+
+  LaunchedEffect(
+    activeClip?.id,
+    activeClip?.uri,
+    activeClip?.effects,
+    activeClip?.filterType,
+    grading,
+    previewEffect,
+    beforeAfterCompare,
+    hardwareAcceleration
+  ) {
+    if (isRealDeviceMedia && activeClip != null) {
+      val media3Effects = if (!beforeAfterCompare && hardwareAcceleration) {
+        EffectEngine.buildMedia3EffectsForClip(activeClip, previewEffect)
+      } else {
+        emptyList()
+      }
+      try {
+        exoPlayer.setVideoEffects(media3Effects)
+      } catch (_: Exception) {
+      }
+      val mediaItem = MediaItem.fromUri(Uri.parse(activeClip.uri))
+      exoPlayer.setMediaItem(mediaItem)
+      exoPlayer.prepare()
+    } else {
+      try {
+        exoPlayer.setVideoEffects(emptyList())
+      } catch (_: Exception) {
+      }
+      exoPlayer.stop()
+    }
+  }
+
+  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.speed) {
+    if (isRealDeviceMedia && activeClip != null) {
+      exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
+      if (isPlaying) exoPlayer.play() else exoPlayer.pause()
+    } else {
+      exoPlayer.pause()
+    }
+  }
+
+  LaunchedEffect(playheadMs, isPlaying, isRealDeviceMedia) {
+    if (isRealDeviceMedia && activeState != null && !isPlaying) {
+      val target = activeState.localTimeMs
+      if (kotlin.math.abs(exoPlayer.currentPosition - target) > 120L) {
+        exoPlayer.seekTo(target)
+      }
+    }
+  }
+
+  val localTimeMs = activeState?.localTimeMs ?: 0L
+  val activeColorMatrix = remember(activeClip, localTimeMs, previewEffect, beforeAfterCompare) {
+    if (activeClip != null && !beforeAfterCompare) {
+      EffectEngine.aggregateColorMatrix(activeClip, localTimeMs, previewEffect)
+    } else {
+      FilterEngine.calculateColorMatrix(FilterType.ORIGINAL, 0f, 1f, 1f, 0f)
+    }
+  }
+  val cameraMotion = remember(activeClip, localTimeMs, previewEffect, beforeAfterCompare) {
+    if (activeClip != null && !beforeAfterCompare) {
+      EffectEngine.computeCameraMotion(activeClip.effects, localTimeMs, activeClip.effectiveDurationMs, previewEffect)
+    } else {
+      com.example.engine.CameraMotionState()
+    }
+  }
+
+  val activeTextLayers = remember(project.textLayers, playheadMs) {
+    project.textLayers.filter { layer ->
+      playheadMs >= layer.timelineStartMs && playheadMs <= (layer.timelineStartMs + layer.durationMs)
+    }
+  }
+
+  val activeOverlays = remember(project.overlays, playheadMs) {
+    project.overlays.filter { ov ->
+      playheadMs >= ov.timelineStartMs && playheadMs <= (ov.timelineStartMs + ov.durationMs)
+    }
+  }
+
+  var aspectMenuExpanded by remember { mutableStateOf(false) }
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .background(Color(0xFF040508))
+      .testTag("video_preview_container"),
+    contentAlignment = Alignment.Center
+  ) {
+    // Aspect Ratio Canvas Container
+    Box(
+      modifier = Modifier
+        .padding(vertical = 8.dp, horizontal = 12.dp)
+        .aspectRatio(aspectFloat)
+        .clip(RoundedCornerShape(10.dp))
+        .background(Color(0xFF0B0E17))
+        .border(1.dp, StudioCardBorder, RoundedCornerShape(10.dp)),
+      contentAlignment = Alignment.Center
+    ) {
+      if (activeClip != null) {
+        val transitionProgress = activeState.transitionProgress
+        val transitionType = activeClip.transitionType
+
+        // Masking shape
+        val maskShape = when (activeClip.maskType) {
+          MaskType.CIRCLE -> CircleShape
+          MaskType.RECTANGLE -> RoundedCornerShape(24.dp)
+          MaskType.LINEAR_TOP -> GenericShape { size, _ ->
+            moveTo(0f, size.height * 0.15f)
+            lineTo(size.width, size.height * 0.15f)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+          }
+          MaskType.SPLIT_VERTICAL -> GenericShape { size, _ ->
+            moveTo(0f, 0f)
+            lineTo(size.width * 0.5f, 0f)
+            lineTo(size.width * 0.5f, size.height)
+            lineTo(0f, size.height)
+            close()
+          }
+          MaskType.NONE -> RectangleShape
+        }
+
+        val cropScaleX = 1f / (activeClip.cropRight - activeClip.cropLeft).coerceIn(0.2f, 1f)
+        val cropScaleY = 1f / (activeClip.cropBottom - activeClip.cropTop).coerceIn(0.2f, 1f)
+        val useCanvasMotion = !isRealDeviceMedia || !hardwareAcceleration
+        val transZoom = if (transitionType == TransitionType.ZOOM_IN && transitionProgress > 0f) (1f + transitionProgress * 0.35f) else 1f
+        val motionScaleX = activeState.interpolatedScale * maxOf(cropScaleX, cropScaleY) *
+          (if (useCanvasMotion) cameraMotion.scaleX else 1f) * transZoom
+        val motionScaleY = activeState.interpolatedScale * maxOf(cropScaleX, cropScaleY) *
+          (if (useCanvasMotion) cameraMotion.scaleY else 1f) * transZoom
+
+        val totalBlurDp = remember(activeClip.effects, previewEffect, localTimeMs, beforeAfterCompare) {
+          if (beforeAfterCompare) 0f
+          else buildList {
+            addAll(activeClip.effects)
+            if (previewEffect != null) add(previewEffect)
+          }.maxOfOrNull { item ->
+            val r = EffectEngine.resolveEffectAtTime(item, localTimeMs)
+            if (!r.isActiveAtTime) 0f else r.blurAmount * r.intensity * r.opacity
+          } ?: 0f
+        }
+
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .clip(maskShape)
+            .graphicsLayer {
+              scaleX = motionScaleX
+              scaleY = motionScaleY
+              rotationZ = activeState.interpolatedRotation + (if (useCanvasMotion) cameraMotion.rotationDeg else 0f)
+              translationX = (activeState.interpolatedOffsetX + (if (useCanvasMotion) cameraMotion.offsetXNorm else 0f)) * size.width
+              translationY = (activeState.interpolatedOffsetY + (if (useCanvasMotion) cameraMotion.offsetYNorm else 0f)) * size.height
+              alpha = activeState.interpolatedOpacity.coerceIn(0f, 1f)
+            }
+            .then(
+              if (totalBlurDp > 0.4f && useCanvasMotion) {
+                Modifier.blur(totalBlurDp.coerceAtMost(24f).dp)
+              } else Modifier
+            )
+        ) {
+          if (isRealDeviceMedia) {
+            AndroidView(
+              factory = { ctx ->
+                PlayerView(ctx).apply {
+                  useController = false
+                  player = exoPlayer
+                }
+              },
+              modifier = Modifier.fillMaxSize()
+            )
+          } else {
+            // Procedural Frame Renderer reacting to FilterType + ColorGrading + Aggregated Effect ColorMatrix
+            val (c1, c2) = when (activeClip.filterType) {
+              FilterType.CYBERPUNK -> Color(0xFF0E7490) to Color(0xFF38BDF8)
+              FilterType.CINEMATIC_TEAL -> Color(0xFF0F766E) to Color(0xFFC2410C)
+              FilterType.NOIR -> Color(0xFF3F3F46) to Color(0xFF18181B)
+              FilterType.WARM_SUNSET -> Color(0xFFD97706) to Color(0xFF991B1B)
+              FilterType.EMERALD -> Color(0xFF059669) to Color(0xFF0F172A)
+              FilterType.COOL_ICE -> Color(0xFF0284C7) to Color(0xFF1E293B)
+              FilterType.VINTAGE_VHS -> Color(0xFF92400E) to Color(0xFF3F6212)
+              FilterType.KODAK_PORTRA -> Color(0xFFB45309) to Color(0xFF1F2937)
+              FilterType.BLEACH_BYPASS -> Color(0xFF475569) to Color(0xFF0F172A)
+              FilterType.ORIGINAL -> Color(0xFF1D4ED8) to Color(0xFF0F172A)
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              val t = (playheadMs % 4000L) / 4000f
+              val shiftX = sin(t * Math.PI * 2).toFloat() * size.width * 0.15f
+              val mv = activeColorMatrix.values
+              val tintBoost = transformColorByMatrix(c1, mv).copy(alpha = 0.92f)
+              val adjustedSecondary = transformColorByMatrix(c2, mv).copy(alpha = 0.95f)
+              val bgShadow = transformColorByMatrix(Color(0xFF05070D), mv).copy(alpha = 1f)
+
+              drawRect(
+                brush = Brush.radialGradient(
+                  colors = listOf(tintBoost, adjustedSecondary, bgShadow),
+                  center = Offset(size.width * 0.5f + shiftX, size.height * 0.42f),
+                  radius = size.maxDimension * 0.85f
+                )
+              )
+            }
+
+            Column(
+              modifier = Modifier
+                .align(Alignment.Center)
+                .padding(20.dp),
+              horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+              Text(
+                text = activeClip.title.uppercase(),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.36f),
+                letterSpacing = 2.sp,
+                textAlign = TextAlign.Center
+              )
+              if (activeClip.isFreezeFrame) {
+                Text(
+                  text = "FREEZE FRAME",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = AccentAmber,
+                  modifier = Modifier.padding(top = 4.dp)
+                )
+              }
+            }
+          }
+
+          // Active Effects + Live Preview Visual Compositing (260 Effects Engine)
+          if (!beforeAfterCompare) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              drawAuraEffects(
+                effects = activeClip.effects,
+                localTimeMs = localTimeMs,
+                extraPreviewEffect = previewEffect,
+                qualityFactor = qualityFactor,
+                drawColorWashForSample = !isRealDeviceMedia || !hardwareAcceleration
+              )
+            }
+
+            // Vignette Overlay
+            val vig = (grading?.vignette ?: activeClip.vignette).coerceIn(0f, 0.95f)
+            if (vig > 0f) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .background(
+                    Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = vig)))
+                  )
+              )
+            }
+          }
+
+          // Flash transition visual
+          if (transitionType == TransitionType.FLASH_WHITE && transitionProgress > 0f) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = transitionProgress * 0.7f)))
+          }
+        }
+
+        if (previewEffect != null) {
+          val previewDef = remember(previewEffect) { EffectCatalog.resolveForItem(previewEffect) }
+          Surface(
+            modifier = Modifier
+              .align(Alignment.BottomStart)
+              .padding(8.dp),
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xDD06070B),
+            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.7f))
+          ) {
+            Text(
+              text = "LIVE PREVIEW: ${previewDef.name}",
+              style = MaterialTheme.typography.labelSmall,
+              color = AccentCyan,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+          }
+        }
+
+        // Before / After Comparison Split Line
+        if (beforeAfterCompare) {
+          Box(
+            modifier = Modifier
+              .fillMaxHeight()
+              .fillMaxWidth(compareSplitFraction)
+              .align(Alignment.CenterStart)
+              .background(Color.Black.copy(alpha = 0.18f))
+          ) {
+            Text(
+              text = "BEFORE (RAW)",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White,
+              modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+                .background(Color(0xAA06070B), RoundedCornerShape(4.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+          }
+          Box(
+            modifier = Modifier
+              .align(Alignment.Center)
+              .width(2.dp)
+              .fillMaxHeight()
+              .background(AccentCyan)
+          )
+        }
+
+        // Active Overlays / Stickers / Motion Graphics
+        activeOverlays.forEach { ov ->
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(16.dp),
+            contentAlignment = Alignment.TopEnd
+          ) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = Color(0x9906070B),
+              border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.6f))
+            ) {
+              Text(
+                text = "${ov.symbolOrUri} ${ov.label}",
+                style = MaterialTheme.typography.labelMedium,
+                color = AccentAmber,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+              )
+            }
+          }
+        }
+
+        // Active Text Layers with Bundled Fonts & Animations
+        for (layer in activeTextLayers) {
+          val progress = ((playheadMs - layer.timelineStartMs).toFloat() / layer.durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+          val animAlpha = when (layer.animationType) {
+            TextAnimType.FADE -> if (progress < 0.2f) progress / 0.2f else if (progress > 0.8f) (1f - progress) / 0.2f else 1f
+            TextAnimType.POP_IN -> if (progress < 0.15f) progress / 0.15f else 1f
+            else -> 1f
+          }
+          val animScale = when (layer.animationType) {
+            TextAnimType.BOUNCE -> if (progress < 0.2f) 0.8f + ((progress / 0.2f) * 0.25f) else 1f
+            TextAnimType.POP_IN -> if (progress < 0.15f) 0.7f + ((progress / 0.15f) * 0.3f) else 1f
+            else -> 1f
+          }
+
+          val textColor = runCatching { Color(android.graphics.Color.parseColor(layer.textColorHex)) }.getOrDefault(Color.White)
+          val shadowColor = runCatching { Color(android.graphics.Color.parseColor(layer.shadowColorHex)) }.getOrDefault(Color.Black)
+          val bgColor = layer.backgroundHex?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+          val fontFamily = StudioFontCatalog.resolve(layer.fontFamilyKey)
+
+          val visibleText = if (layer.animationType == TextAnimType.TYPEWRITER) {
+            val count = (layer.text.length * (progress / 0.7f).coerceIn(0f, 1f)).toInt().coerceAtLeast(1)
+            layer.text.take(count)
+          } else layer.text
+
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .alpha(animAlpha.coerceIn(0f, 1f))
+              .graphicsLayer {
+                scaleX = animScale * layer.scale
+                scaleY = animScale * layer.scale
+                rotationZ = layer.rotation
+              },
+            contentAlignment = when {
+              layer.positionY < 0.35f -> Alignment.TopCenter
+              layer.positionY > 0.65f -> Alignment.BottomCenter
+              else -> Alignment.Center
+            }
+          ) {
+            val align = when (layer.alignment) {
+              TextAlignMode.LEFT -> TextAlign.Start
+              TextAlignMode.RIGHT -> TextAlign.End
+              TextAlignMode.CENTER -> TextAlign.Center
+            }
+            Box(
+              modifier = Modifier
+                .padding(16.dp)
+                .then(
+                  if (bgColor != null) {
+                    Modifier
+                      .clip(RoundedCornerShape(layer.backgroundRadiusDp.dp))
+                      .background(bgColor)
+                      .padding(horizontal = 12.dp, vertical = 6.dp)
+                  } else Modifier
+                )
+            ) {
+              Text(
+                text = visibleText,
+                color = textColor,
+                style = TextStyle(
+                  fontFamily = fontFamily,
+                  fontWeight = if (layer.isBold) FontWeight.Bold else FontWeight.Normal,
+                  fontSize = layer.fontSizeSp.sp,
+                  letterSpacing = layer.letterSpacingSp.sp,
+                  shadow = if (layer.hasShadow) Shadow(color = shadowColor, offset = Offset(3f, 3f), blurRadius = layer.shadowBlur) else null,
+                  textAlign = align
+                )
+              )
+            }
+          }
+        }
+      } else {
+        Text(
+          text = "No clips on timeline\nTap Media to import",
+          style = MaterialTheme.typography.bodyMedium,
+          color = TextSecondary,
+          textAlign = TextAlign.Center
+        )
+      }
+
+      // Top-Left Timecode
+      TimecodeBadge(
+        currentTimecode = VideoEngine.formatTimecode(playheadMs, project.targetFps),
+        totalTimecode = VideoEngine.formatTimecode(project.totalDurationMs, project.targetFps),
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .padding(8.dp)
+      )
+
+      // Top-Right Quick Controls: Compare, Quality, Aspect, Fullscreen
+      Row(
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Surface(
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onToggleCompare)
+            .testTag("preview_compare_btn"),
+          shape = RoundedCornerShape(6.dp),
+          color = if (beforeAfterCompare) AccentCyan else Color(0xBB06070B),
+          border = BorderStroke(1.dp, StudioCardBorder)
+        ) {
+          Icon(
+            Icons.Default.Compare,
+            contentDescription = "Before/After Compare",
+            tint = if (beforeAfterCompare) Color.Black else TextPrimary,
+            modifier = Modifier.padding(5.dp).size(14.dp)
+          )
+        }
+
+        Box {
+          Surface(
+            modifier = Modifier
+              .clip(RoundedCornerShape(6.dp))
+              .clickable { aspectMenuExpanded = true }
+              .testTag("preview_aspect_btn"),
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xBB06070B),
+            border = BorderStroke(1.dp, StudioCardBorder)
+          ) {
+            Text(
+              text = "${project.effectiveAspectLabel} • ${previewQuality.substringBefore(" ")}",
+              style = MaterialTheme.typography.labelSmall,
+              color = AccentCyan,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+            )
+          }
+          DropdownMenu(
+            expanded = aspectMenuExpanded,
+            onDismissRequest = { aspectMenuExpanded = false },
+            modifier = Modifier.background(StudioSurfaceElevated)
+          ) {
+            AspectRatio.entries.filter { it != AspectRatio.CUSTOM }.forEach { ratio ->
+              DropdownMenuItem(
+                text = { Text("${ratio.label} (${ratio.platformTag})", color = TextPrimary) },
+                onClick = { aspectMenuExpanded = false; onChangeAspectRatio(ratio) }
+              )
+            }
+            DropdownMenuItem(
+              text = { Text("Quality: $previewQuality (Tap to switch)", color = AccentCyan) },
+              onClick = { aspectMenuExpanded = false; onCycleQuality() }
+            )
+          }
+        }
+
+        Surface(
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onToggleFullscreen)
+            .testTag("preview_fullscreen_btn"),
+          shape = RoundedCornerShape(6.dp),
+          color = Color(0xBB06070B),
+          border = BorderStroke(1.dp, StudioCardBorder)
+        ) {
+          Icon(
+            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+            contentDescription = "Fullscreen Preview",
+            tint = TextPrimary,
+            modifier = Modifier.padding(5.dp).size(14.dp)
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun transformColorByMatrix(color: Color, m: FloatArray): Color {
+  if (m.size < 20) return color
+  val r = color.red * 255f
+  val g = color.green * 255f
+  val b = color.blue * 255f
+  val nr = ((m[0] * r + m[1] * g + m[2] * b + m[4]) / 255f).coerceIn(0f, 1f)
+  val ng = ((m[5] * r + m[6] * g + m[7] * b + m[9]) / 255f).coerceIn(0f, 1f)
+  val nb = ((m[10] * r + m[11] * g + m[12] * b + m[14]) / 255f).coerceIn(0f, 1f)
+  return Color(red = nr, green = ng, blue = nb, alpha = color.alpha)
+}
+
