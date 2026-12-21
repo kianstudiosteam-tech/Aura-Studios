@@ -1,0 +1,6 @@
+{
+  "name": "Aura Studio",
+  "description": "Next-generation professional mobile video editing studio with multi-track timeline, visual effects, audio suite, and high-performance export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
