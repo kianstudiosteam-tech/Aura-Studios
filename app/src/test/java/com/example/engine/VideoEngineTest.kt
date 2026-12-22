@@ -41,6 +41,17 @@ class VideoEngineTest {
   }
 
   @Test
+  fun resolveActiveClipReturnsNullAfterProjectEnd() {
+    val clips = listOf(
+      VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 5000L, trimEndMs = 5000L),
+      VideoClip(id = "c2", uri = "uri2", title = "Clip 2", sourceDurationMs = 6000L, trimEndMs = 6000L)
+    )
+
+    assertEquals(null, VideoEngine.resolveActiveClip(clips, 11001L))
+    assertEquals("c2", VideoEngine.resolveActiveClip(clips, 11000L)?.clip?.id)
+  }
+
+  @Test
   fun testSplitAndMergeClipRoundTrip() {
     val clips = listOf(
       VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
