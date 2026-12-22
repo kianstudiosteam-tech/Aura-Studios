@@ -216,6 +216,7 @@ fun VideoPreviewPlayer(
         Log.e("AuraPreview", "Unable to apply video effects; preview is running without GPU effects.", error)
       }
       exoPlayer.prepare()
+      if (isPlaying && isPlaybackActive) exoPlayer.play() else exoPlayer.pause()
     } else {
       try {
         exoPlayer.setVideoEffects(emptyList())
