@@ -90,6 +90,7 @@ import com.example.ui.theme.StudioFontCatalog
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.abs
 import kotlin.math.sin
 
 @OptIn(UnstableApi::class)
@@ -579,6 +580,12 @@ fun VideoPreviewPlayer(
             TextAnimType.POP_IN -> if (progress < 0.15f) 0.7f + ((progress / 0.15f) * 0.3f) else 1f
             else -> 1f
           }
+          val animOffsetY = if (layer.animationType == TextAnimType.SLIDE_UP && progress < 0.25f) {
+            (1f - progress / 0.25f) * 48f
+          } else 0f
+          val glowRadius = if (layer.animationType == TextAnimType.GLOW_PULSE) {
+            6f + abs(sin(progress * 6f)) * 12f
+          } else layer.shadowBlur
 
           val textColor = runCatching { Color(android.graphics.Color.parseColor(layer.textColorHex)) }.getOrDefault(Color.White)
           val shadowColor = runCatching { Color(android.graphics.Color.parseColor(layer.shadowColorHex)) }.getOrDefault(Color.Black)
@@ -598,10 +605,17 @@ fun VideoPreviewPlayer(
                 scaleX = animScale * layer.scale
                 scaleY = animScale * layer.scale
                 rotationZ = layer.rotation
+                translationY = animOffsetY
               },
             contentAlignment = when {
+              layer.positionY < 0.35f && layer.positionX < 0.35f -> Alignment.TopStart
+              layer.positionY < 0.35f && layer.positionX > 0.65f -> Alignment.TopEnd
               layer.positionY < 0.35f -> Alignment.TopCenter
+              layer.positionY > 0.65f && layer.positionX < 0.35f -> Alignment.BottomStart
+              layer.positionY > 0.65f && layer.positionX > 0.65f -> Alignment.BottomEnd
               layer.positionY > 0.65f -> Alignment.BottomCenter
+              layer.positionX < 0.35f -> Alignment.CenterStart
+              layer.positionX > 0.65f -> Alignment.CenterEnd
               else -> Alignment.Center
             }
           ) {
@@ -630,7 +644,13 @@ fun VideoPreviewPlayer(
                   fontWeight = if (layer.isBold) FontWeight.Bold else FontWeight.Normal,
                   fontSize = layer.fontSizeSp.sp,
                   letterSpacing = layer.letterSpacingSp.sp,
-                  shadow = if (layer.hasShadow) Shadow(color = shadowColor, offset = Offset(3f, 3f), blurRadius = layer.shadowBlur) else null,
+                  shadow = if (layer.hasShadow || layer.animationType == TextAnimType.GLOW_PULSE) {
+                    Shadow(
+                      color = if (layer.animationType == TextAnimType.GLOW_PULSE) textColor else shadowColor,
+                      offset = if (layer.animationType == TextAnimType.GLOW_PULSE) Offset.Zero else Offset(3f, 3f),
+                      blurRadius = glowRadius
+                    )
+                  } else null,
                   textAlign = align
                 )
               )
