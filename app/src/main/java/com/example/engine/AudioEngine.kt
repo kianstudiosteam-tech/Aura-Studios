@@ -150,8 +150,11 @@ object AudioEngine {
       val buffer = ByteBuffer.allocate(256 * 1024)
       val bufferInfo = MediaCodec.BufferInfo()
       while (true) {
+        buffer.clear()
         val sampleSize = extractor.readSampleData(buffer, 0)
         if (sampleSize < 0) break
+        buffer.position(0)
+        buffer.limit(sampleSize)
         bufferInfo.offset = 0
         bufferInfo.size = sampleSize
         bufferInfo.presentationTimeUs = extractor.sampleTime
@@ -160,7 +163,10 @@ object AudioEngine {
         extractor.advance()
       }
 
-      val durMs = (audioFormat.getLong(MediaFormat.KEY_DURATION) / 1000L).coerceAtLeast(1000L)
+      val durationUs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+        audioFormat.getLong(MediaFormat.KEY_DURATION)
+      } else 0L
+      val durMs = (durationUs / 1000L).coerceAtLeast(1000L)
       Result.success(
         AudioClip(
           id = UUID.randomUUID().toString(),
