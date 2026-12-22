@@ -123,6 +123,20 @@ object ExportEngine {
     val hasOnlyRealFiles = project.videoClips.isNotEmpty() &&
       project.videoClips.all { !it.uri.startsWith("sample://") }
 
+    // sample:// entries are editor placeholders, not decodable media files.
+    // The old fallback silently exported a generated gradient/title card and
+    // dropped the actual source video and audio, which looked like a successful
+    // export while discarding the user's edit. Fail clearly instead.
+    if (!hasOnlyRealFiles) {
+      trySend(
+        ExportState.Error(
+          "برای خروجی واقعی، کلیپ نمونه را با یک ویدیوی واردشده از دستگاه جایگزین کنید. کلیپ‌های sample:// فایل ویدیویی واقعی ندارند."
+        )
+      )
+      close()
+      return@callbackFlow
+    }
+
     if (hasOnlyRealFiles) {
       // Real Media3 Transformer Pipeline
       val mainHandler = Handler(Looper.getMainLooper())
