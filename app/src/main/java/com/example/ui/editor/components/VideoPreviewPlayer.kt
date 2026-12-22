@@ -68,6 +68,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.core.effects.EffectCatalog
 import com.example.core.model.AspectRatio
+import com.example.core.model.AudioClip
 import com.example.core.model.FilterType
 import com.example.core.model.MaskType
 import com.example.core.model.Project
@@ -129,6 +130,62 @@ fun VideoPreviewPlayer(
   }
   DisposableEffect(exoPlayer) {
     onDispose { exoPlayer.release() }
+  }
+
+  // Independent audio-track players are required for multi-track timeline preview.
+  // The main video player alone cannot play separately imported music/voiceover tracks.
+  val audioPlayerKey = remember(project.audioClips) {
+    project.audioClips.map { "${it.id}|${it.uri}|${it.trimStartMs}|${it.trimEndMs}" }
+  }
+  val audioPlayers = remember(context, audioPlayerKey) {
+    project.audioClips
+      .filter { !it.uri.startsWith("stock://") && !it.uri.startsWith("sample://") }
+      .associate { audioClip ->
+        val player = ExoPlayer.Builder(context).build()
+        val item = MediaItem.Builder()
+          .setUri(Uri.parse(audioClip.uri))
+          .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+              .setStartPositionMs(audioClip.trimStartMs)
+              .setEndPositionMs(audioClip.trimEndMs)
+              .build()
+          )
+          .build()
+        player.setMediaItem(item)
+        player.prepare()
+        audioClip.id to player
+      }
+  }
+  DisposableEffect(audioPlayers) {
+    onDispose { audioPlayers.values.forEach { it.release() } }
+  }
+
+  LaunchedEffect(project.audioClips, audioPlayers, playheadMs, isPlaying) {
+    project.audioClips.forEach { audioClip ->
+      val player = audioPlayers[audioClip.id] ?: return@forEach
+      val startMs = audioClip.timelineStartMs
+      val endMs = startMs + audioClip.effectiveDurationMs
+      val isInsideClip = playheadMs >= startMs && playheadMs < endMs
+      val localTimelineMs = (playheadMs - startMs).coerceIn(0L, audioClip.effectiveDurationMs)
+      val fadeIn = if (audioClip.fadeInMs > 0L) {
+        (localTimelineMs.toFloat() / audioClip.fadeInMs).coerceIn(0f, 1f)
+      } else 1f
+      val remainingMs = (audioClip.effectiveDurationMs - localTimelineMs).coerceAtLeast(0L)
+      val fadeOut = if (audioClip.fadeOutMs > 0L) {
+        (remainingMs.toFloat() / audioClip.fadeOutMs).coerceIn(0f, 1f)
+      } else 1f
+      player.volume = audioClip.volume.coerceIn(0f, 1f) * minOf(fadeIn, fadeOut)
+
+      if (!isInsideClip) {
+        if (player.isPlaying) player.pause()
+      } else {
+        val expectedPosition = localTimelineMs
+        if (kotlin.math.abs(player.currentPosition - expectedPosition) > 300L) {
+          player.seekTo(expectedPosition)
+        }
+        if (isPlaying) player.play() else player.pause()
+      }
+    }
   }
 
   val grading = activeClip?.resolvedColorGrading()
