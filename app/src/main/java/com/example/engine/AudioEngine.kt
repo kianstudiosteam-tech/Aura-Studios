@@ -231,11 +231,14 @@ object AudioEngine {
         )
       }
 
-      val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+      val selectedInputFormat = inputFormat
+        ?: throw IllegalStateException("Audio track format is missing.")
+      val mime = selectedInputFormat.getString(MediaFormat.KEY_MIME)
         ?: throw IllegalStateException("Audio codec MIME type is missing.")
-      decoder = MediaCodec.createDecoderByType(mime)
-      decoder.configure(inputFormat, null, null, 0)
-      decoder.start()
+      val activeDecoder = MediaCodec.createDecoderByType(mime)
+      decoder = activeDecoder
+      activeDecoder.configure(selectedInputFormat, null, null, 0)
+      activeDecoder.start()
       decoderStarted = true
       extractor.selectTrack(audioTrack)
 
@@ -253,20 +256,20 @@ object AudioEngine {
 
       while (!outputEnded && safetyIterations++ < 1_000_000) {
         if (!inputEnded) {
-          val inputIndex = decoder.dequeueInputBuffer(10_000L)
+          val inputIndex = activeDecoder.dequeueInputBuffer(10_000L)
           if (inputIndex >= 0) {
-            val inputBuffer = decoder.getInputBuffer(inputIndex)
+            val inputBuffer = activeDecoder.getInputBuffer(inputIndex)
               ?: throw IllegalStateException("Decoder input buffer is unavailable.")
             inputBuffer.clear()
             val sampleSize = extractor.readSampleData(inputBuffer, 0)
             if (sampleSize < 0) {
-              decoder.queueInputBuffer(
+              activeDecoder.queueInputBuffer(
                 inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
               )
               inputEnded = true
             } else {
               val sampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
-              decoder.queueInputBuffer(
+              activeDecoder.queueInputBuffer(
                 inputIndex, 0, sampleSize, sampleTimeUs, extractor.sampleFlags
               )
               extractor.advance()
@@ -274,12 +277,12 @@ object AudioEngine {
           }
         }
 
-        when (val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 10_000L)) {
-          MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = decoder.outputFormat
+        when (val outputIndex = activeDecoder.dequeueOutputBuffer(bufferInfo, 10_000L)) {
+          MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = activeDecoder.outputFormat
           MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
           else -> if (outputIndex >= 0) {
             if (bufferInfo.size > 0) {
-              val outputBuffer = decoder.getOutputBuffer(outputIndex)?.duplicate()
+              val outputBuffer = activeDecoder.getOutputBuffer(outputIndex)?.duplicate()
               if (outputBuffer != null) {
                 outputBuffer.position(bufferInfo.offset)
                 outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
@@ -352,7 +355,7 @@ object AudioEngine {
             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
               outputEnded = true
             }
-            decoder.releaseOutputBuffer(outputIndex, false)
+            activeDecoder.releaseOutputBuffer(outputIndex, false)
           }
         }
       }
