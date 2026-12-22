@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,13 +109,16 @@ fun VideoPreviewPlayer(
   modifier: Modifier = Modifier,
   previewEffect: VideoEffectItem? = null,
   hardwareAcceleration: Boolean = true,
-  isPlaybackActive: Boolean = true
+  isPlaybackActive: Boolean = true,
+  onPlaybackPositionChanged: (Long) -> Unit = {}
 ) {
   val context = LocalContext.current
   val activeState = remember(project.videoClips, playheadMs) {
     VideoEngine.resolveActiveClip(project.videoClips, playheadMs)
   }
   val activeClip = activeState?.clip
+  val clipStartTimelineMs = activeState?.clipStartTimelineMs ?: 0L
+  val playbackPositionCallback = rememberUpdatedState(onPlaybackPositionChanged)
   val aspectFloat = project.effectiveAspectRatioFloat.coerceIn(0.35f, 2.6f)
   val qualityFactor = remember(previewQuality) {
     EffectCanvasRenderer.particleFactorForQuality(previewQuality)
@@ -250,6 +254,33 @@ fun VideoPreviewPlayer(
       val target = activeState.localTimeMs
       if (kotlin.math.abs(exoPlayer.currentPosition - target) > 120L) {
         exoPlayer.seekTo(target)
+      }
+    }
+  }
+
+  // For imported media, the decoded player's clock drives the timeline.
+  // This prevents the playhead from advancing while the video is buffering or stalled.
+  LaunchedEffect(
+    isPlaying,
+    isPlaybackActive,
+    isRealDeviceMedia,
+    activeClip?.id,
+    activeClip?.trimStartMs,
+    activeClip?.speed,
+    clipStartTimelineMs
+  ) {
+    if (isPlaying && isPlaybackActive && isRealDeviceMedia && activeClip != null) {
+      while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+        if (exoPlayer.playbackState == Player.STATE_ENDED) {
+          playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
+          break
+        }
+        if (exoPlayer.isPlaying) {
+          val sourceOffsetMs = (exoPlayer.currentPosition - activeClip.trimStartMs).coerceAtLeast(0L)
+          val timelineOffsetMs = (sourceOffsetMs / activeClip.speed.coerceIn(0.2f, 5f)).toLong()
+          playbackPositionCallback.value(clipStartTimelineMs + timelineOffsetMs)
+        }
+        kotlinx.coroutines.delay(33L)
       }
     }
   }
