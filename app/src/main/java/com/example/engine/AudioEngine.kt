@@ -247,7 +247,7 @@ object AudioEngine {
       val beats = mutableListOf<Long>()
       var inputEnded = false
       var outputEnded = false
-      var outputFormat = inputFormat
+      var outputFormat: MediaFormat = selectedInputFormat
       var quietStartMs: Long? = null
       var previousEnergy = 0f
       var lastBeatMs = -500L
