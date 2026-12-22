@@ -1,6 +1,7 @@
 package com.example.ui.editor.components
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -123,7 +124,7 @@ fun VideoPreviewPlayer(
   val exoPlayer = remember(context) {
     ExoPlayer.Builder(context).build().apply {
       repeatMode = Player.REPEAT_MODE_OFF
-      volume = 0.8f
+      volume = 1f
     }
   }
   DisposableEffect(exoPlayer) {
@@ -148,21 +149,30 @@ fun VideoPreviewPlayer(
       } else {
         emptyList()
       }
+      val mediaItem = MediaItem.fromUri(Uri.parse(activeClip.uri))
+      // Follow Media3's recommended setup order: source, effects, then prepare.
+      exoPlayer.setMediaItem(mediaItem, activeState?.localTimeMs ?: activeClip.trimStartMs)
       try {
         exoPlayer.setVideoEffects(media3Effects)
-      } catch (_: Exception) {
+      } catch (error: Exception) {
+        Log.e("AuraPreview", "Unable to apply video effects; preview is running without GPU effects.", error)
       }
-      val mediaItem = MediaItem.fromUri(Uri.parse(activeClip.uri))
-      // Set the source timestamp together with the media item. This avoids a
-      // race where a separate playback effect seeks before the new item is ready.
-      exoPlayer.setMediaItem(mediaItem, activeState?.localTimeMs ?: activeClip.trimStartMs)
       exoPlayer.prepare()
     } else {
       try {
         exoPlayer.setVideoEffects(emptyList())
-      } catch (_: Exception) {
+      } catch (error: Exception) {
+        Log.w("AuraPreview", "Unable to clear video effects.", error)
       }
       exoPlayer.stop()
+    }
+  }
+
+  LaunchedEffect(activeClip?.volume, isRealDeviceMedia) {
+    exoPlayer.volume = if (isRealDeviceMedia) {
+      (activeClip?.volume ?: 0f).coerceIn(0f, 1f)
+    } else {
+      0f
     }
   }
 
