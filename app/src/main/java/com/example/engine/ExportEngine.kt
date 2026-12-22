@@ -7,7 +7,11 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.media.MediaCodec
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -21,6 +25,8 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
@@ -32,6 +38,8 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.example.core.model.FilterType
 import com.example.core.model.Project
+import com.example.core.model.TextAnimType
+import com.example.core.model.TextAlignMode
 import com.example.core.model.VideoClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -168,6 +176,99 @@ object ExportEngine {
             videoEffects.addAll(
               EffectEngine.buildMedia3EffectsForClip(clip)
             )
+
+            // Text layers were visible in the editor preview but were not part of
+            // the real Media3 export path. Render them as timestamp-aware overlays.
+            if (project.textLayers.isNotEmpty()) {
+              val textOverlay = object : CanvasOverlay(true) {
+                override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+                  val frameTimeMs = clip.timelineStartMs + (presentationTimeUs / 1000L)
+                  val baseTextScale = minOf(canvas.width, canvas.height) / 390f
+                  project.textLayers.forEach { layer ->
+                    val layerEndMs = layer.timelineStartMs + layer.durationMs.coerceAtLeast(1L)
+                    if (frameTimeMs < layer.timelineStartMs || frameTimeMs >= layerEndMs) return@forEach
+
+                    val progress = ((frameTimeMs - layer.timelineStartMs).toFloat() /
+                      layer.durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    val visibleText = if (layer.animationType == TextAnimType.TYPEWRITER) {
+                      val count = (layer.text.length * (progress / 0.7f).coerceIn(0f, 1f)).toInt()
+                      layer.text.take(count)
+                    } else layer.text
+                    if (visibleText.isEmpty()) return@forEach
+
+                    val alpha = when (layer.animationType) {
+                      TextAnimType.FADE -> if (progress < 0.2f) progress / 0.2f
+                        else if (progress > 0.8f) (1f - progress) / 0.2f else 1f
+                      else -> 1f
+                    }.coerceIn(0f, 1f)
+                    val animationScale = when (layer.animationType) {
+                      TextAnimType.POP_IN -> if (progress < 0.15f) 0.7f + (progress / 0.15f) * 0.3f else 1f
+                      TextAnimType.BOUNCE -> if (progress < 0.2f) 0.8f + (progress / 0.2f) * 0.25f else 1f
+                      else -> 1f
+                    }
+
+                    val textSize = (layer.fontSizeSp * baseTextScale).coerceAtLeast(8f)
+                    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = runCatching { Color.parseColor(layer.textColorHex) }.getOrDefault(Color.WHITE)
+                      this.alpha = (Color.alpha(color) * alpha).toInt().coerceIn(0, 255)
+                      textSize = textSize
+                      typeface = Typeface.create(
+                        layer.fontFamilyKey,
+                        if (layer.isBold) Typeface.BOLD else Typeface.NORMAL
+                      )
+                      if (layer.hasShadow) {
+                        val shadow = runCatching { Color.parseColor(layer.shadowColorHex) }.getOrDefault(Color.BLACK)
+                        setShadowLayer(layer.shadowBlur * baseTextScale, 2f, 2f, shadow)
+                      }
+                    }
+                    val alignment = when (layer.alignment) {
+                      TextAlignMode.LEFT -> Layout.Alignment.ALIGN_NORMAL
+                      TextAlignMode.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+                      TextAlignMode.CENTER -> Layout.Alignment.ALIGN_CENTER
+                    }
+                    val maxTextWidth = (canvas.width - 32f * baseTextScale).toInt().coerceAtLeast(1)
+                    val layout = StaticLayout.Builder.obtain(
+                      visibleText, 0, visibleText.length, textPaint, maxTextWidth
+                    ).setAlignment(alignment)
+                      .setIncludePad(false)
+                      .setLineSpacing(0f, layer.lineHeightMultiplier.coerceIn(0.7f, 2f))
+                      .build()
+
+                    val centerX = canvas.width * layer.positionX.coerceIn(0f, 1f)
+                    val centerY = canvas.height * layer.positionY.coerceIn(0f, 1f)
+                    val left = centerX - layout.width / 2f
+                    val top = centerY - layout.height / 2f
+                    canvas.save()
+                    canvas.rotate(layer.rotation, centerX, centerY)
+                    canvas.scale(
+                      layer.scale.coerceIn(0.1f, 5f) * animationScale,
+                      layer.scale.coerceIn(0.1f, 5f) * animationScale,
+                      centerX,
+                      centerY
+                    )
+                    layer.backgroundHex?.let { hex ->
+                      val bgColor = runCatching { Color.parseColor(hex) }.getOrNull()
+                      if (bgColor != null) {
+                        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                          color = bgColor
+                          this.alpha = (Color.alpha(bgColor) * alpha).toInt().coerceIn(0, 255)
+                        }
+                        val padX = 12f * baseTextScale
+                        val padY = 6f * baseTextScale
+                        canvas.drawRoundRect(
+                          left - padX, top - padY, left + layout.width + padX, top + layout.height + padY,
+                          layer.backgroundRadiusDp * baseTextScale, layer.backgroundRadiusDp * baseTextScale, bgPaint
+                        )
+                      }
+                    }
+                    canvas.translate(left, top)
+                    layout.draw(canvas)
+                    canvas.restore()
+                  }
+                }
+              }
+              videoEffects.add(OverlayEffect(listOf(textOverlay)))
+            }
             videoEffects.add(Presentation.createForWidthAndHeight(settings.width, settings.height, Presentation.LAYOUT_SCALE_TO_FIT))
 
             EditedMediaItem.Builder(mediaItem)
