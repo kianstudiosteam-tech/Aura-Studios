@@ -280,6 +280,7 @@ fun EditorScreen(
             onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
             previewEffect = previewingEffectItem,
             hardwareAcceleration = studioSettings.hardwareAcceleration,
+            isPlaybackActive = !isFullscreenPreview,
             modifier = Modifier.fillMaxSize()
           )
         }
@@ -528,6 +529,7 @@ fun EditorScreen(
               onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
               previewEffect = previewingEffectItem,
               hardwareAcceleration = studioSettings.hardwareAcceleration,
+              isPlaybackActive = true,
               modifier = Modifier.fillMaxSize()
             )
           }
