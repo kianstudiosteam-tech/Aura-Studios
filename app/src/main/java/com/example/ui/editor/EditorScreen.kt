@@ -315,8 +315,10 @@ fun EditorScreen(
                 .background(AccentCyan)
                 .clickable {
                   val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
-                  val usePlayerClock = mainClips.isNotEmpty() &&
-                    mainClips.all { !it.uri.startsWith("sample://") }
+                  val usePlayerClock = mainClips.isNotEmpty() && mainClips.all {
+                    !it.uri.startsWith("sample://") && !it.isReversed && !it.isFreezeFrame &&
+                      it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+                  }
                   viewModel.togglePlayPause(useExternalClock = usePlayerClock)
                 }
                 .testTag("playback_play_pause_btn"),
