@@ -154,15 +154,20 @@ object ExportEngine {
     val unsupportedClipEdits = mainVideoClips.any { clip ->
       clip.isReversed || clip.isFreezeFrame || clip.speed != 1f ||
         clip.speedCurve != com.example.core.model.SpeedCurveType.UNIFORM ||
-        clip.opacity != 1f || clip.maskType != com.example.core.model.MaskType.NONE ||
+        clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
+        clip.keyframes.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
         clip.cropRight != 1f || clip.cropBottom != 1f ||
         clip.transitionType != com.example.core.model.TransitionType.NONE
     }
-    if (unsupportedVideoTracks || unsupportedClipEdits || project.overlays.isNotEmpty()) {
+    val unsupportedAudioEdits = project.audioClips.any { audioClip ->
+      audioClip.eqBassDb != 0f || audioClip.eqMidDb != 0f ||
+        audioClip.eqTrebleDb != 0f || audioClip.noiseReduction
+    }
+    if (unsupportedVideoTracks || unsupportedClipEdits || unsupportedAudioEdits || project.overlays.isNotEmpty()) {
       trySend(
         ExportState.Error(
-          "این پروژه از قابلیت‌هایی استفاده می‌کند که هنوز در مسیر خروجی نهایی پیاده‌سازی نشده‌اند (مثل لایه ویدیویی دوم، ترنزیشن، سرعت متغیر، ماسک یا Overlay). برای جلوگیری از خروجی ناقص، فعلاً Export متوقف شد."
+          "این پروژه از قابلیت‌هایی استفاده می‌کند که هنوز در مسیر خروجی نهایی پیاده‌سازی نشده‌اند (مثل لایه ویدیویی دوم، ترنزیشن، سرعت متغیر، ماسک، جابه‌جایی Keyframe، Overlay یا EQ). برای جلوگیری از خروجی ناقص، فعلاً Export متوقف شد."
         )
       )
       close()
