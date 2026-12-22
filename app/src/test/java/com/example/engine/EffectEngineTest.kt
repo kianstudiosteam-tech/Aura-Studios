@@ -16,7 +16,7 @@ import org.junit.Test
 class EffectEngineTest {
 
   @Test
-  fun catalogContainsExactly260DistinctVerifiedEffectsAcross10Categories() {
+  fun catalogContainsExactly260DistinctSupportedEffectsAcross10Categories() {
     val all = EffectCatalog.allEffects
     assertEquals(260, all.size)
 
@@ -32,7 +32,7 @@ class EffectEngineTest {
       assertEquals("Category ${cat.displayName} count mismatch", cat.targetCount, inCat.size)
     }
 
-    assertTrue(all.all { it.status == EffectImplStatus.VERIFIED })
+    assertTrue(all.all { it.status == EffectImplStatus.SUPPORTED })
     assertTrue(all.all { EffectParam.INTENSITY in it.supportedParams })
     assertTrue(EffectCatalog.trendingEffects.isNotEmpty())
   }
