@@ -240,15 +240,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   // Playback Controls
-  fun togglePlayPause() {
-    if (_isPlaying.value) pause() else play()
+  fun togglePlayPause(useExternalClock: Boolean = false) {
+    if (_isPlaying.value) pause() else play(useExternalClock)
   }
 
-  fun play() {
+  fun play(useExternalClock: Boolean = false) {
     val total = _project.value?.totalDurationMs ?: return
     if (_currentPlayheadMs.value >= total) _currentPlayheadMs.value = 0L
     _isPlaying.value = true
     playbackJob?.cancel()
+    playbackJob = null
+    if (useExternalClock) return
     playbackJob = viewModelScope.launch {
       val fps = (_project.value?.targetFps ?: 30).coerceIn(24, 60)
       val frameInterval = (1000L / fps).coerceAtLeast(16L)
@@ -279,6 +281,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
   fun seekTo(ms: Long) {
     val total = _project.value?.totalDurationMs ?: 1000L
     _currentPlayheadMs.value = ms.coerceIn(0L, total)
+  }
+
+  /** The real media player is the clock for imported videos; don't advance a second timer. */
+  fun updatePlaybackPositionFromPlayer(ms: Long) {
+    val total = _project.value?.totalDurationMs ?: return
+    val bounded = ms.coerceIn(0L, total)
+    _currentPlayheadMs.value = bounded
+    if (bounded >= total && _isPlaying.value) {
+      _isPlaying.value = false
+      playbackJob?.cancel()
+      playbackJob = null
+    }
   }
 
   fun stepFrames(deltaFrames: Int) {
