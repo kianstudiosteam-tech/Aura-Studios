@@ -174,7 +174,9 @@ object ExportEngine {
       return@callbackFlow
     }
 
-    val unresolvedStockTracks = project.audioClips.filter { it.uri.startsWith("stock://") }
+    val unresolvedStockTracks = project.audioClips.filter {
+      it.uri.startsWith("stock://") || it.uri.startsWith("sample://")
+    }
     if (unresolvedStockTracks.isNotEmpty()) {
       trySend(
         ExportState.Error(
@@ -261,11 +263,11 @@ object ExportEngine {
                       else -> 1f
                     }
 
-                    val textSize = (layer.fontSizeSp * baseTextScale).coerceAtLeast(8f)
+                    val fontSizePx = (layer.fontSizeSp * baseTextScale).coerceAtLeast(8f)
                     val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                       color = runCatching { Color.parseColor(layer.textColorHex) }.getOrDefault(Color.WHITE)
                       this.alpha = (Color.alpha(color) * alpha).toInt().coerceIn(0, 255)
-                      textSize = textSize
+                      textSize = fontSizePx
                       typeface = Typeface.create(
                         layer.fontFamilyKey,
                         if (layer.isBold) Typeface.BOLD else Typeface.NORMAL
@@ -330,7 +332,7 @@ object ExportEngine {
             } else {
               listOf(
                 GainProcessor(
-                  DefaultGainProvider.Builder(clip.volume.coerceIn(0f, 2f)).build()
+                  DefaultGainProvider.Builder(clip.volume.coerceIn(0f, 1f)).build()
                 )
               )
             }
@@ -355,7 +357,7 @@ object ExportEngine {
               )
             }
 
-            val gainBuilder = DefaultGainProvider.Builder(ac.volume.coerceIn(0f, 2f))
+            val gainBuilder = DefaultGainProvider.Builder(ac.volume.coerceIn(0f, 1f))
             val fadeInMs = ac.fadeInMs.coerceIn(0L, ac.effectiveDurationMs)
             val fadeOutMs = ac.fadeOutMs.coerceIn(0L, ac.effectiveDurationMs)
             if (fadeInMs > 0L) {
