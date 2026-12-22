@@ -280,6 +280,7 @@ fun EditorScreen(
             onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
             previewEffect = previewingEffectItem,
             hardwareAcceleration = studioSettings.hardwareAcceleration,
+            onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
             isPlaybackActive = !isFullscreenPreview,
             modifier = Modifier.fillMaxSize()
           )
@@ -312,7 +313,12 @@ fun EditorScreen(
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(AccentCyan)
-                .clickable { viewModel.togglePlayPause() }
+                .clickable {
+                  val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
+                  val usePlayerClock = mainClips.isNotEmpty() &&
+                    mainClips.all { !it.uri.startsWith("sample://") }
+                  viewModel.togglePlayPause(useExternalClock = usePlayerClock)
+                }
                 .testTag("playback_play_pause_btn"),
               contentAlignment = Alignment.Center
             ) {
@@ -529,6 +535,7 @@ fun EditorScreen(
               onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
               previewEffect = previewingEffectItem,
               hardwareAcceleration = studioSettings.hardwareAcceleration,
+              onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
               isPlaybackActive = true,
               modifier = Modifier.fillMaxSize()
             )
