@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 
@@ -146,6 +147,28 @@ object ExportEngine {
       )
       close()
       return@callbackFlow
+    }
+
+    val unresolvedStockTracks = project.audioClips.filter { it.uri.startsWith("stock://") }
+    if (unresolvedStockTracks.isNotEmpty()) {
+      trySend(
+        ExportState.Error(
+          "در این نسخه، موسیقی‌ها و افکت‌های صوتی نمایشی هنوز فایل صوتی واقعی ندارند. آن‌ها را با فایل صوتی واردشده جایگزین کنید."
+        )
+      )
+      close()
+      return@callbackFlow
+    }
+
+    // Generate timeline silence files off the main thread; large offsets must
+    // never block the UI while the Transformer composition is being assembled.
+    val silenceFiles = withContext(Dispatchers.IO) {
+      project.audioClips.filter { it.timelineStartMs > 0L }.associate { audioClip ->
+        audioClip.id to createSilenceWav(
+          File(outputDir, "silence_${audioClip.id.hashCode()}.wav"),
+          audioClip.timelineStartMs
+        )
+      }
     }
 
     if (hasOnlyRealFiles) {
@@ -292,26 +315,13 @@ object ExportEngine {
           val videoSeq = EditedMediaItemSequence(editedVideoItems)
           val sequences = mutableListOf(videoSeq)
 
-          val unresolvedStockTracks = project.audioClips.filter { it.uri.startsWith("stock://") }
-          if (unresolvedStockTracks.isNotEmpty()) {
-            trySend(
-              ExportState.Error(
-                "در این نسخه، موسیقی‌ها و افکت‌های صوتی نمایشی هنوز فایل صوتی واقعی ندارند. آن‌ها را با فایل صوتی واردشده جایگزین کنید."
-              )
-            )
-            close()
-            return@post
-          }
-
           // Keep every audio clip in its own sequence. This allows overlapping
           // clips and uses a real silent WAV prefix to preserve timelineStartMs.
           project.audioClips.forEachIndexed { trackIndex, ac ->
             val audioItems = mutableListOf<EditedMediaItem>()
             if (ac.timelineStartMs > 0L) {
-              val silenceFile = createSilenceWav(
-                File(outputDir, "silence_${trackIndex}_${ac.id.hashCode()}.wav"),
-                ac.timelineStartMs
-              )
+              val silenceFile = silenceFiles[ac.id]
+                ?: throw IllegalStateException("Could not prepare audio timeline offset.")
               audioItems.add(
                 EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silenceFile))).build()
               )
