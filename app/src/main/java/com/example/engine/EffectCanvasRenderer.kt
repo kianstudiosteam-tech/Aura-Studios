@@ -699,6 +699,187 @@ object EffectCanvasRenderer {
             }
           }
         }
+        EffectOverlayMode.VHS_TRACKING, EffectOverlayMode.DATAMOSH, EffectOverlayMode.RGB_SPLIT_BARS -> {
+          paint.shader = null
+          paint.style = Paint.Style.FILL
+          val rng = Random(spec.seed + (t * 14f).toInt())
+          repeat(8) { i ->
+            val y = rng.nextFloat() * hf
+            val bandH = 3f + rng.nextFloat() * 18f
+            paint.color = if (i % 2 == 0) pCol else sCol
+            paint.alpha = (alpha * 115).toInt().coerceIn(20, 150)
+            val left = rng.nextFloat() * wf * 0.22f
+            canvas.drawRect(left, y, minOf(wf, left + wf * (0.45f + rng.nextFloat() * 0.55f)), y + bandH, paint)
+          }
+        }
+        EffectOverlayMode.PIXEL_SORT -> {
+          paint.shader = null
+          paint.style = Paint.Style.STROKE
+          val rng = Random(spec.seed + (t * 10f).toInt())
+          paint.strokeWidth = 3f
+          repeat(24) { i ->
+            paint.color = if (i % 2 == 0) pCol else sCol
+            paint.alpha = (alpha * 125).toInt().coerceIn(20, 160)
+            val x = rng.nextFloat() * wf
+            val y = rng.nextFloat() * hf
+            canvas.drawLine(x, y, x, minOf(hf, y + hf * (0.08f + rng.nextFloat() * 0.35f)), paint)
+          }
+        }
+        EffectOverlayMode.DIGITAL_NOISE, EffectOverlayMode.FILM_GRAIN, EffectOverlayMode.PAPER_GRAIN -> {
+          paint.shader = null
+          paint.style = Paint.Style.FILL
+          val rng = Random(spec.seed + (t * 24f).toInt())
+          repeat(180) { i ->
+            paint.color = if (i % 5 == 0) pCol else if (rng.nextBoolean()) AndroidColor.WHITE else AndroidColor.BLACK
+            paint.alpha = (alpha * 65).toInt().coerceIn(8, 90)
+            val x = rng.nextFloat() * wf
+            val y = rng.nextFloat() * hf
+            canvas.drawCircle(x, y, 1f + rng.nextFloat() * 2.2f, paint)
+          }
+        }
+        EffectOverlayMode.DUST_SCRATCHES -> {
+          paint.shader = null
+          paint.style = Paint.Style.STROKE
+          paint.color = AndroidColor.WHITE
+          paint.alpha = (alpha * 115).toInt().coerceIn(20, 150)
+          val rng = Random(spec.seed + (t * 12f).toInt())
+          paint.strokeWidth = 1.5f
+          repeat(14) {
+            val x = rng.nextFloat() * wf
+            val y = rng.nextFloat() * hf * 0.25f
+            canvas.drawLine(x, y, x + (rng.nextFloat() - 0.5f) * 12f, hf, paint)
+          }
+        }
+        EffectOverlayMode.SUN_RAYS, EffectOverlayMode.PRISM_BEAM -> {
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = if (spec.overlayMode == EffectOverlayMode.PRISM_BEAM) 8f else 5f
+          paint.shader = LinearGradient(
+            0f, 0f, wf, hf,
+            AndroidColor.argb((alpha * 150).toInt().coerceIn(20, 180), AndroidColor.red(pCol), AndroidColor.green(pCol), AndroidColor.blue(pCol)),
+            AndroidColor.TRANSPARENT,
+            Shader.TileMode.CLAMP
+          )
+          repeat(if (spec.overlayMode == EffectOverlayMode.PRISM_BEAM) 7 else 5) { i ->
+            val x = wf * (0.12f + i * 0.13f)
+            canvas.drawLine(x, 0f, x + wf * 0.18f, hf, paint)
+          }
+        }
+        EffectOverlayMode.NEON_EDGE, EffectOverlayMode.EMBOSS_RELIEF -> {
+          paint.shader = LinearGradient(0f, 0f, wf, hf, pCol, sCol, Shader.TileMode.MIRROR)
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = if (spec.overlayMode == EffectOverlayMode.NEON_EDGE) 5f else 3f
+          paint.alpha = (alpha * 210).toInt().coerceIn(30, 220)
+          canvas.drawRoundRect(RectF(8f, 8f, wf - 8f, hf - 8f), 18f, 18f, paint)
+          if (spec.overlayMode == EffectOverlayMode.EMBOSS_RELIEF) {
+            paint.shader = null
+            paint.color = AndroidColor.WHITE
+            paint.alpha = (alpha * 75).toInt().coerceIn(10, 100)
+            for (i in 0..8) {
+              val y = hf * i / 8f
+              canvas.drawLine(0f, y, wf, y + 10f, paint)
+            }
+          }
+        }
+        EffectOverlayMode.HALFTONE_DOTS, EffectOverlayMode.MOSAIC_TILES -> {
+          paint.shader = null
+          paint.style = if (spec.overlayMode == EffectOverlayMode.HALFTONE_DOTS) Paint.Style.FILL else Paint.Style.STROKE
+          paint.color = pCol
+          paint.alpha = (alpha * 95).toInt().coerceIn(15, 120)
+          paint.strokeWidth = 1.5f
+          val step = 22f
+          var y = step / 2f
+          while (y < hf) {
+            var x = step / 2f
+            while (x < wf) {
+              if (spec.overlayMode == EffectOverlayMode.HALFTONE_DOTS) {
+                canvas.drawCircle(x, y, step * 0.22f, paint)
+              } else {
+                canvas.drawRect(x - step * 0.4f, y - step * 0.4f, x + step * 0.4f, y + step * 0.4f, paint)
+              }
+              x += step
+            }
+            y += step
+          }
+        }
+        EffectOverlayMode.WATERCOLOR_BLEED, EffectOverlayMode.OIL_STROKES, EffectOverlayMode.CHARCOAL_SKETCH -> {
+          paint.shader = null
+          paint.style = if (spec.overlayMode == EffectOverlayMode.CHARCOAL_SKETCH) Paint.Style.STROKE else Paint.Style.FILL
+          val rng = Random(spec.seed)
+          repeat(22) { i ->
+            paint.color = if (i % 2 == 0) pCol else sCol
+            paint.alpha = (alpha * 75).toInt().coerceIn(10, 100)
+            val x = rng.nextFloat() * wf
+            val y = rng.nextFloat() * hf
+            val radius = 8f + rng.nextFloat() * 28f
+            if (spec.overlayMode == EffectOverlayMode.CHARCOAL_SKETCH) {
+              paint.strokeWidth = 2f
+              canvas.drawLine(x, y, x + radius * 2f, y + radius, paint)
+            } else {
+              canvas.drawCircle(x, y, radius, paint)
+            }
+          }
+        }
+        EffectOverlayMode.SILHOUETTE_MATTE -> {
+          paint.style = Paint.Style.FILL
+          paint.shader = RadialGradient(
+            wf * 0.5f, hf * 0.5f, maxOf(wf, hf) * 0.68f,
+            intArrayOf(AndroidColor.TRANSPARENT, AndroidColor.argb((alpha * 220).toInt().coerceIn(30, 230), 0, 0, 0)),
+            null, Shader.TileMode.CLAMP
+          )
+          canvas.drawRect(0f, 0f, wf, hf, paint)
+        }
+        EffectOverlayMode.HEARTS -> {
+          paint.shader = null
+          paint.style = Paint.Style.FILL
+          paint.textSize = maxOf(18f, wf * 0.035f)
+          paint.color = pCol
+          paint.alpha = (alpha * 185).toInt().coerceIn(20, 210)
+          val rng = Random(spec.seed)
+          repeat(12) {
+            val x = rng.nextFloat() * wf
+            val y = (rng.nextFloat() * hf + t * 70f) % hf
+            canvas.drawText("♥", x, y, paint)
+          }
+        }
+        EffectOverlayMode.FIREWORKS -> {
+          paint.shader = null
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = 3f
+          repeat(2) { burst ->
+            val cx = wf * (0.3f + burst * 0.4f)
+            val cy = hf * (0.35f + burst * 0.2f)
+            val radius = wf * (0.08f + ((t * 0.45f + burst * 0.4f) % 0.35f))
+            paint.color = if (burst == 0) pCol else sCol
+            paint.alpha = (alpha * 170).toInt().coerceIn(10, 190)
+            repeat(12) { ray ->
+              val angle = ray * (2f * PI.toFloat() / 12f)
+              canvas.drawLine(
+                cx + cos(angle) * radius * 0.25f,
+                cy + sin(angle) * radius * 0.25f,
+                cx + cos(angle) * radius,
+                cy + sin(angle) * radius,
+                paint
+              )
+            }
+          }
+        }
+        EffectOverlayMode.CANVAS_WEAVE -> {
+          paint.shader = null
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = 1f
+          paint.color = pCol
+          paint.alpha = (alpha * 70).toInt().coerceIn(10, 90)
+          var y = 0f
+          while (y < hf) {
+            canvas.drawLine(0f, y, wf, y, paint)
+            y += 12f
+          }
+          var x = 0f
+          while (x < wf) {
+            canvas.drawLine(x, 0f, x, hf, paint)
+            x += 12f
+          }
+        }
         else -> {
           if (spec.overlayMode != EffectOverlayMode.NONE) {
             paint.shader = null
