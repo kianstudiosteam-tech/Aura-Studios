@@ -3,7 +3,10 @@ package com.example.engine
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.media3.common.Effect
 import androidx.media3.common.util.UnstableApi
+import android.graphics.Canvas
+import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlayEffect
 import com.example.core.effects.EffectCatalog
 import com.example.core.effects.EffectDefinition
 import com.example.core.effects.EffectKeyframe
@@ -366,8 +369,24 @@ object EffectEngine {
         )
       }
 
-      // Unified GPU OpenGL ES 2.0 Shader covering color transforms, UV lens warps, RGB split, blur, edge, pixelation & procedural overlays
+      // GPU shader applies pixel-level transforms consistently in preview and export.
       effects.add(AuraGlEffect(clipEffects = stack, clipDurationMs = clip.effectiveDurationMs))
+
+      // Canvas-based procedural overlays must also be part of the Transformer pipeline.
+      // They were previously drawn only as a Compose preview layer, so many effects
+      // disappeared from the rendered MP4 even though they looked active in preview.
+      val exportOverlay = object : CanvasOverlay(true) {
+        override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+          EffectCanvasRenderer.drawEffectsToNativeCanvas(
+            canvas = canvas,
+            w = canvas.width,
+            h = canvas.height,
+            clip = clip,
+            localTimeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
+          )
+        }
+      }
+      effects.add(OverlayEffect(listOf(exportOverlay)))
     }
 
     return effects
