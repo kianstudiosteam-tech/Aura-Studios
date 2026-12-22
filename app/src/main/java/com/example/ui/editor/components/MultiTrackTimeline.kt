@@ -322,12 +322,7 @@ fun MultiTrackTimeline(
             onSeek(timelinePositionToMs(offset.x))
           }
         }
-        .pointerInput(project.totalDurationMs, msToDp) {
-          detectDragGestures { change, _ ->
-            change.consume()
-            onSeek(timelinePositionToMs(change.position.x))
-          }
-        }
+
     ) {
       Box(
         modifier = Modifier
@@ -638,6 +633,13 @@ fun MultiTrackTimeline(
             .width(2.dp)
             .fillMaxHeight()
             .background(PlayheadColor)
+            .pointerInput(playheadMs, msToDp, densityScale) {
+              detectHorizontalDragGestures { change, dragAmount ->
+                change.consume()
+                val deltaMs = (dragAmount / (densityScale * msToDp)).toLong()
+                onSeek((playheadMs + deltaMs).coerceIn(0L, project.totalDurationMs))
+              }
+            }
         ) {
           Box(
             modifier = Modifier
