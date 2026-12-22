@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.effects.EffectCatalog
@@ -251,11 +252,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     playbackJob = viewModelScope.launch {
       val fps = (_project.value?.targetFps ?: 30).coerceIn(24, 60)
       val frameInterval = (1000L / fps).coerceAtLeast(16L)
+      var lastTickMs = SystemClock.elapsedRealtime()
       while (isActive && _isPlaying.value) {
         delay(frameInterval)
-        val next = _currentPlayheadMs.value + frameInterval
-        if (next >= (_project.value?.totalDurationMs ?: 0L)) {
-          _currentPlayheadMs.value = 0L
+        val nowMs = SystemClock.elapsedRealtime()
+        val elapsedMs = (nowMs - lastTickMs).coerceAtLeast(1L)
+        lastTickMs = nowMs
+        val totalDurationMs = _project.value?.totalDurationMs ?: 0L
+        val next = _currentPlayheadMs.value + elapsedMs
+        if (next >= totalDurationMs) {
+          _currentPlayheadMs.value = totalDurationMs
           _isPlaying.value = false
           break
         } else {
@@ -282,8 +288,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     seekTo(_currentPlayheadMs.value + deltaFrames * frameMs)
   }
 
-  fun stepForward(ms: Long = 1000L) = seekTo(_currentPlayheadMs.value + ms)
-  fun stepBackward(ms: Long = 1000L) = seekTo(_currentPlayheadMs.value - ms)
+  fun stepForward(ms: Long = 1000L) {
+    pause()
+    seekTo(_currentPlayheadMs.value + ms)
+  }
+
+  fun stepBackward(ms: Long = 1000L) {
+    pause()
+    seekTo(_currentPlayheadMs.value - ms)
+  }
 
   fun setZoom(zoom: Float) {
     _timelineZoom.value = zoom.coerceIn(0.5f, 3.0f)
