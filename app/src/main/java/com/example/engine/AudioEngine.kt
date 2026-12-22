@@ -252,6 +252,7 @@ object AudioEngine {
       var previousEnergy = 0f
       var lastBeatMs = -500L
       var decodedSamples = 0L
+      var lastDecodedEndMs = 0L
       var safetyIterations = 0
 
       while (!outputEnded && safetyIterations++ < 1_000_000) {
@@ -321,6 +322,7 @@ object AudioEngine {
                   val timeMs = (bufferInfo.presentationTimeUs / 1000L).coerceAtLeast(0L)
                   val chunkDurationMs = (sampleCount.toLong() * 1000L /
                     (sampleRate.toLong() * channelCount)).coerceAtLeast(1L)
+                  lastDecodedEndMs = maxOf(lastDecodedEndMs, timeMs + chunkDurationMs)
 
                   if (rms < 0.012f) {
                     if (quietStartMs == null) quietStartMs = timeMs
@@ -338,17 +340,6 @@ object AudioEngine {
                     lastBeatMs = timeMs
                   }
                   previousEnergy = rms
-                  if (inputEnded && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                    outputEnded = true
-                  }
-                  if (quietStartMs != null && bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                    val quietStart = quietStartMs!!
-                    val endMs = timeMs + chunkDurationMs
-                    if (endMs - quietStart >= 400L) {
-                      silences.add(SilenceInterval(quietStart, endMs, endMs - quietStart))
-                    }
-                    quietStartMs = null
-                  }
                 }
               }
             }
@@ -360,6 +351,16 @@ object AudioEngine {
         }
       }
 
+      val trailingQuietStart = quietStartMs
+      if (trailingQuietStart != null && lastDecodedEndMs - trailingQuietStart >= 400L) {
+        silences.add(
+          SilenceInterval(
+            trailingQuietStart,
+            lastDecodedEndMs,
+            lastDecodedEndMs - trailingQuietStart
+          )
+        )
+      }
       if (safetyIterations >= 1_000_000) {
         throw IllegalStateException("Audio analysis exceeded its safety limit.")
       }
