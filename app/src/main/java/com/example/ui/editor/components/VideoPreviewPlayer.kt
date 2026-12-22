@@ -250,9 +250,11 @@ fun VideoPreviewPlayer(
   }
 
   LaunchedEffect(playheadMs, isPlaying, isRealDeviceMedia) {
-    if (isRealDeviceMedia && activeState != null && !isPlaying) {
+    if (isRealDeviceMedia && activeState != null) {
       val target = activeState.localTimeMs
-      if (kotlin.math.abs(exoPlayer.currentPosition - target) > 120L) {
+      // A large discrepancy means the user scrubbed the timeline. Small
+      // differences are normal decoder latency and must not cause seek loops.
+      if (kotlin.math.abs(exoPlayer.currentPosition - target) > 250L) {
         exoPlayer.seekTo(target)
       }
     }
@@ -270,7 +272,7 @@ fun VideoPreviewPlayer(
     clipStartTimelineMs
   ) {
     if (isPlaying && isPlaybackActive && isRealDeviceMedia && activeClip != null) {
-      while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+      while (true) {
         if (exoPlayer.playbackState == Player.STATE_ENDED) {
           playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
           break
