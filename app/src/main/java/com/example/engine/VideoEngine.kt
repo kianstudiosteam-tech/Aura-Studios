@@ -46,7 +46,10 @@ object VideoEngine {
       val duration = clip.effectiveDurationMs
       val clipEnd = accumulatedMs + duration
 
-      if (playheadMs in accumulatedMs..clipEnd || (i == mainClips.lastIndex && playheadMs >= clipEnd)) {
+      // Timeline clips occupy half-open intervals so an exact cut point
+      // resolves to the next clip rather than briefly keeping the previous one.
+      if ((playheadMs >= accumulatedMs && playheadMs < clipEnd) ||
+        (i == mainClips.lastIndex && playheadMs == clipEnd)) {
         val rawOffset = (playheadMs - accumulatedMs).coerceAtLeast(0L)
         val localOffset = if (clip.isFreezeFrame) 0L else (rawOffset * effectiveSpeedAt(clip, rawOffset, duration)).toLong()
         val localTime = if (clip.isFreezeFrame) {
