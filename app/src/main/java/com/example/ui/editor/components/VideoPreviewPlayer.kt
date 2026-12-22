@@ -164,9 +164,13 @@ fun VideoPreviewPlayer(
     }
   }
 
-  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.speed) {
+  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.id, activeClip?.speed) {
     if (isRealDeviceMedia && activeClip != null) {
       exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
+      // A newly selected clip must start at its timeline-derived source position.
+      // Otherwise ExoPlayer can remain paused at the previous item while the
+      // ViewModel playhead continues advancing.
+      exoPlayer.seekTo(activeState?.localTimeMs ?: activeClip.trimStartMs)
       if (isPlaying) exoPlayer.play() else exoPlayer.pause()
     } else {
       exoPlayer.pause()
