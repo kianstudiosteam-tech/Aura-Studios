@@ -13,8 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 data class StudioMusicTrack(
   val id: String,
@@ -182,6 +184,10 @@ object AudioEngine {
   /**
    * Analyzes real audio stream sample amplitudes for silence intervals and beat transients.
    */
+  /**
+   * Decodes the selected audio track to PCM before measuring energy.
+   * Reading compressed AAC/MP3 packet bytes directly gives meaningless amplitudes.
+   */
   suspend fun analyzeRealAudioStream(
     context: Context,
     uriString: String
@@ -194,18 +200,23 @@ object AudioEngine {
         message = "Silence and beat detection require an imported device audio/video file or recorded voiceover."
       )
     }
+
     val extractor = MediaExtractor()
+    var decoder: MediaCodec? = null
+    var decoderStarted = false
     try {
       extractor.setDataSource(context, Uri.parse(uriString), null)
       var audioTrack = -1
+      var inputFormat: MediaFormat? = null
       for (i in 0 until extractor.trackCount) {
-        val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
-        if (mime.startsWith("audio/")) {
+        val format = extractor.getTrackFormat(i)
+        if (format.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")) {
           audioTrack = i
+          inputFormat = format
           break
         }
       }
-      if (audioTrack == -1) {
+      if (audioTrack == -1 || inputFormat == null) {
         return@withContext AudioAnalysisResult(
           silences = emptyList(),
           beatsMs = emptyList(),
@@ -213,52 +224,145 @@ object AudioEngine {
           message = "No encoded audio stream found in this media file."
         )
       }
+
+      val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+        ?: throw IllegalStateException("Audio codec MIME type is missing.")
+      decoder = MediaCodec.createDecoderByType(mime)
+      decoder.configure(inputFormat, null, null, 0)
+      decoder.start()
+      decoderStarted = true
       extractor.selectTrack(audioTrack)
-      val buf = ByteBuffer.allocate(64 * 1024)
+
+      val bufferInfo = MediaCodec.BufferInfo()
       val silences = mutableListOf<SilenceInterval>()
       val beats = mutableListOf<Long>()
-
+      var inputEnded = false
+      var outputEnded = false
+      var outputFormat = inputFormat
       var quietStartMs: Long? = null
-      var prevEnergy = 0
+      var previousEnergy = 0f
       var lastBeatMs = -500L
+      var decodedSamples = 0L
+      var safetyIterations = 0
 
-      while (true) {
-        val size = extractor.readSampleData(buf, 0)
-        if (size < 0) break
-        val timeMs = extractor.sampleTime / 1000L
-        var sum = 0L
-        val step = (size / 32).coerceAtLeast(1)
-        var samples = 0
-        var idx = 0
-        while (idx < size) {
-          sum += abs(buf.get(idx).toInt())
-          samples++
-          idx += step
-        }
-        val avg = if (samples > 0) (sum / samples).toInt() else 0
-
-        if (avg < 12) {
-          if (quietStartMs == null) quietStartMs = timeMs
-        } else {
-          if (quietStartMs != null && timeMs - quietStartMs >= 400L) {
-            silences.add(SilenceInterval(quietStartMs, timeMs, timeMs - quietStartMs))
+      while (!outputEnded && safetyIterations++ < 1_000_000) {
+        if (!inputEnded) {
+          val inputIndex = decoder.dequeueInputBuffer(10_000L)
+          if (inputIndex >= 0) {
+            val inputBuffer = decoder.getInputBuffer(inputIndex)
+              ?: throw IllegalStateException("Decoder input buffer is unavailable.")
+            inputBuffer.clear()
+            val sampleSize = extractor.readSampleData(inputBuffer, 0)
+            if (sampleSize < 0) {
+              decoder.queueInputBuffer(
+                inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+              )
+              inputEnded = true
+            } else {
+              val sampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+              decoder.queueInputBuffer(
+                inputIndex, 0, sampleSize, sampleTimeUs, extractor.sampleFlags
+              )
+              extractor.advance()
+            }
           }
-          quietStartMs = null
         }
 
-        if (avg > prevEnergy + 28 && avg > 42 && timeMs - lastBeatMs >= 300L) {
-          beats.add(timeMs)
-          lastBeatMs = timeMs
+        when (val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 10_000L)) {
+          MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = decoder.outputFormat
+          MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+          else -> if (outputIndex >= 0) {
+            if (bufferInfo.size > 0) {
+              val outputBuffer = decoder.getOutputBuffer(outputIndex)?.duplicate()
+              if (outputBuffer != null) {
+                outputBuffer.position(bufferInfo.offset)
+                outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                outputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+
+                val encoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                  outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                } else {
+                  android.media.AudioFormat.ENCODING_PCM_16BIT
+                }
+                val sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
+                val channelCount = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                var energySum = 0.0
+                var sampleCount = 0
+                when (encoding) {
+                  android.media.AudioFormat.ENCODING_PCM_FLOAT -> {
+                    while (outputBuffer.remaining() >= 4) {
+                      val sample = outputBuffer.float.coerceIn(-1f, 1f)
+                      energySum += sample * sample
+                      sampleCount++
+                    }
+                  }
+                  android.media.AudioFormat.ENCODING_PCM_16BIT -> {
+                    while (outputBuffer.remaining() >= 2) {
+                      val sample = outputBuffer.short / 32768f
+                      energySum += sample * sample
+                      sampleCount++
+                    }
+                  }
+                  else -> throw IllegalStateException("Unsupported decoded PCM encoding: $encoding")
+                }
+
+                if (sampleCount > 0) {
+                  decodedSamples += sampleCount
+                  val rms = sqrt(energySum / sampleCount).toFloat()
+                  val timeMs = (bufferInfo.presentationTimeUs / 1000L).coerceAtLeast(0L)
+                  val chunkDurationMs = (sampleCount.toLong() * 1000L /
+                    (sampleRate.toLong() * channelCount)).coerceAtLeast(1L)
+
+                  if (rms < 0.012f) {
+                    if (quietStartMs == null) quietStartMs = timeMs
+                  } else {
+                    val quietStart = quietStartMs
+                    if (quietStart != null && timeMs - quietStart >= 400L) {
+                      silences.add(SilenceInterval(quietStart, timeMs, timeMs - quietStart))
+                    }
+                    quietStartMs = null
+                  }
+
+                  if (rms > previousEnergy * 1.55f && rms > 0.075f &&
+                    timeMs - lastBeatMs >= 300L) {
+                    beats.add(timeMs)
+                    lastBeatMs = timeMs
+                  }
+                  previousEnergy = rms
+                  if (inputEnded && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    outputEnded = true
+                  }
+                  if (quietStartMs != null && bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                    val quietStart = quietStartMs!!
+                    val endMs = timeMs + chunkDurationMs
+                    if (endMs - quietStart >= 400L) {
+                      silences.add(SilenceInterval(quietStart, endMs, endMs - quietStart))
+                    }
+                    quietStartMs = null
+                  }
+                }
+              }
+            }
+            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+              outputEnded = true
+            }
+            decoder.releaseOutputBuffer(outputIndex, false)
+          }
         }
-        prevEnergy = avg
-        extractor.advance()
+      }
+
+      if (safetyIterations >= 1_000_000) {
+        throw IllegalStateException("Audio analysis exceeded its safety limit.")
+      }
+      if (decodedSamples == 0L) {
+        throw IllegalStateException("The audio decoder returned no PCM samples.")
       }
 
       AudioAnalysisResult(
         silences = silences,
         beatsMs = beats,
         analyzedRealStream = true,
-        message = "Analyzed audio stream: ${silences.size} quiet pauses & ${beats.size} beat peaks found."
+        message = "Decoded PCM audio: ${silences.size} quiet pauses & ${beats.size} beat peaks found."
       )
     } catch (e: Exception) {
       AudioAnalysisResult(
@@ -268,6 +372,10 @@ object AudioEngine {
         message = "Audio stream analysis error: ${e.localizedMessage ?: "Unknown"}"
       )
     } finally {
+      if (decoderStarted) {
+        try { decoder?.stop() } catch (_: Exception) {}
+      }
+      try { decoder?.release() } catch (_: Exception) {}
       try { extractor.release() } catch (_: Exception) {}
     }
   }
