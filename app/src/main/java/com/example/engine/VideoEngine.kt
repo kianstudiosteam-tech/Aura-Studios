@@ -86,13 +86,10 @@ object VideoEngine {
       accumulatedMs = clipEnd
     }
 
-    val first = mainClips.first()
-    return ActiveClipState(
-      clip = first,
-      clipIndex = 0,
-      clipStartTimelineMs = 0L,
-      localTimeMs = first.trimStartMs
-    )
+    // Do not wrap the preview back to the first clip after the project ends.
+    // Returning null lets the preview show its empty/end state instead of
+    // unexpectedly displaying the opening frame while the playhead is past EOF.
+    return null
   }
 
   private fun effectiveSpeedAt(clip: VideoClip, offsetMs: Long, totalMs: Long): Float {
