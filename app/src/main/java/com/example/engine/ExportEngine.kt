@@ -354,7 +354,7 @@ object ExportEngine {
               .build()
           }
 
-          val videoSeq = EditedMediaItemSequence(editedVideoItems)
+          val videoSeq = EditedMediaItemSequence.withVideoFrom(editedVideoItems)
           val sequences = mutableListOf(videoSeq)
 
           // Keep every audio clip in its own sequence. This allows overlapping
