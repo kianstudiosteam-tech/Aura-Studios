@@ -15,6 +15,7 @@ import android.text.TextPaint
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -24,6 +25,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.DefaultGainProvider
+import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
@@ -271,8 +274,17 @@ object ExportEngine {
             }
             videoEffects.add(Presentation.createForWidthAndHeight(settings.width, settings.height, Presentation.LAYOUT_SCALE_TO_FIT))
 
+            val sourceAudioProcessors = if (clip.volume <= 0.01f) {
+              emptyList()
+            } else {
+              listOf(
+                GainProcessor(
+                  DefaultGainProvider.Builder(clip.volume.coerceIn(0f, 2f)).build()
+                )
+              )
+            }
             EditedMediaItem.Builder(mediaItem)
-              .setEffects(EffectsWrapper.create(videoEffects))
+              .setEffects(androidx.media3.transformer.Effects(sourceAudioProcessors, videoEffects))
               .setRemoveAudio(clip.volume <= 0.01f)
               .build()
           }
@@ -280,22 +292,65 @@ object ExportEngine {
           val videoSeq = EditedMediaItemSequence(editedVideoItems)
           val sequences = mutableListOf(videoSeq)
 
-          val realAudioClips = project.audioClips.filter { !it.uri.startsWith("stock://") }
-          if (realAudioClips.isNotEmpty()) {
-            val audioItems = realAudioClips.map { ac ->
-              EditedMediaItem.Builder(
-                MediaItem.Builder()
-                  .setUri(ac.uri)
-                  .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                      .setStartPositionMs(ac.trimStartMs)
-                      .setEndPositionMs(ac.trimEndMs)
-                      .build()
-                  )
-                  .build()
-              ).build()
+          val unresolvedStockTracks = project.audioClips.filter { it.uri.startsWith("stock://") }
+          if (unresolvedStockTracks.isNotEmpty()) {
+            trySend(
+              ExportState.Error(
+                "در این نسخه، موسیقی‌ها و افکت‌های صوتی نمایشی هنوز فایل صوتی واقعی ندارند. آن‌ها را با فایل صوتی واردشده جایگزین کنید."
+              )
+            )
+            close()
+            return@post
+          }
+
+          // Keep every audio clip in its own sequence. This allows overlapping
+          // clips and uses a real silent WAV prefix to preserve timelineStartMs.
+          project.audioClips.forEachIndexed { trackIndex, ac ->
+            val audioItems = mutableListOf<EditedMediaItem>()
+            if (ac.timelineStartMs > 0L) {
+              val silenceFile = createSilenceWav(
+                File(outputDir, "silence_${trackIndex}_${ac.id.hashCode()}.wav"),
+                ac.timelineStartMs
+              )
+              audioItems.add(
+                EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silenceFile))).build()
+              )
             }
-            sequences.add(EditedMediaItemSequence(audioItems))
+
+            val gainBuilder = DefaultGainProvider.Builder(ac.volume.coerceIn(0f, 2f))
+            val fadeInMs = ac.fadeInMs.coerceIn(0L, ac.effectiveDurationMs)
+            val fadeOutMs = ac.fadeOutMs.coerceIn(0L, ac.effectiveDurationMs)
+            if (fadeInMs > 0L) {
+              gainBuilder.addFadeAt(0L, fadeInMs * 1000L, DefaultGainProvider.FADE_IN_LINEAR)
+            }
+            if (fadeOutMs > 0L) {
+              gainBuilder.addFadeAt(
+                (ac.effectiveDurationMs - fadeOutMs).coerceAtLeast(0L) * 1000L,
+                fadeOutMs * 1000L,
+                DefaultGainProvider.FADE_OUT_LINEAR
+              )
+            }
+
+            val audioMediaItem = MediaItem.Builder()
+              .setUri(ac.uri)
+              .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                  .setStartPositionMs(ac.trimStartMs)
+                  .setEndPositionMs(ac.trimEndMs)
+                  .build()
+              )
+              .build()
+            audioItems.add(
+              EditedMediaItem.Builder(audioMediaItem)
+                .setEffects(
+                  androidx.media3.transformer.Effects(
+                    listOf(GainProcessor(gainBuilder.build())),
+                    emptyList()
+                  )
+                )
+                .build()
+            )
+            sequences.add(EditedMediaItemSequence.withAudioFrom(audioItems))
           }
 
           val composition = Composition.Builder(sequences).build()
@@ -564,6 +619,44 @@ object ExportEngine {
     } catch (_: Exception) {
       null
     }
+  }
+
+  private fun createSilenceWav(file: File, durationMs: Long): File {
+    val sampleRate = 44_100
+    val channels = 2
+    val bitsPerSample = 16
+    val frameCount = durationMs.coerceAtLeast(1L) * sampleRate / 1000L
+    val dataSizeLong = frameCount * channels * (bitsPerSample / 8)
+    require(dataSizeLong <= Int.MAX_VALUE - 44L) { "Audio timeline offset is too long." }
+    val dataSize = dataSizeLong.toInt()
+    file.parentFile?.mkdirs()
+    file.outputStream().buffered().use { raw ->
+      fun writeAscii(value: String) = raw.write(value.toByteArray(Charsets.US_ASCII))
+      fun writeLe(value: Int, bytes: Int) {
+        repeat(bytes) { shift -> raw.write((value ushr (shift * 8)) and 0xFF) }
+      }
+      writeAscii("RIFF")
+      writeLe(36 + dataSize, 4)
+      writeAscii("WAVE")
+      writeAscii("fmt ")
+      writeLe(16, 4)
+      writeLe(1, 2)
+      writeLe(channels, 2)
+      writeLe(sampleRate, 4)
+      writeLe(sampleRate * channels * bitsPerSample / 8, 4)
+      writeLe(channels * bitsPerSample / 8, 2)
+      writeLe(bitsPerSample, 2)
+      writeAscii("data")
+      writeLe(dataSize, 4)
+      val zeros = ByteArray(64 * 1024)
+      var remaining = dataSize
+      while (remaining > 0) {
+        val count = minOf(remaining, zeros.size)
+        raw.write(zeros, 0, count)
+        remaining -= count
+      }
+    }
+    return file
   }
 
   private object EffectsWrapper {
