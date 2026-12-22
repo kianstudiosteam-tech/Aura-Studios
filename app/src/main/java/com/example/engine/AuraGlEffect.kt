@@ -442,7 +442,7 @@ private class AuraGlShaderProgram(
 
         // Light Leak / Glow
         if (uLightCtrl.x > 0.01) {
-          float leak = smoothstep(0.95, 0.1, length(uv - vec2(0.18 + 0.1 * sin(uTime), 0.22)));
+          float leak = 1.0 - smoothstep(0.1, 0.95, length(uv - vec2(0.18 + 0.1 * sin(uTime), 0.22)));
           rgb += uTintColor * leak * uLightCtrl.x * 0.65;
         }
 
