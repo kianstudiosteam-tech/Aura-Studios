@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - fix/core-playback-timeline-audio
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
