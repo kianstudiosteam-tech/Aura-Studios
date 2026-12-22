@@ -107,7 +107,8 @@ fun VideoPreviewPlayer(
   onChangeAspectRatio: (AspectRatio) -> Unit,
   modifier: Modifier = Modifier,
   previewEffect: VideoEffectItem? = null,
-  hardwareAcceleration: Boolean = true
+  hardwareAcceleration: Boolean = true,
+  isPlaybackActive: Boolean = true
 ) {
   val context = LocalContext.current
   val activeState = remember(project.videoClips, playheadMs) {
@@ -160,7 +161,7 @@ fun VideoPreviewPlayer(
     onDispose { audioPlayers.values.forEach { it.release() } }
   }
 
-  LaunchedEffect(project.audioClips, audioPlayers, playheadMs, isPlaying) {
+  LaunchedEffect(project.audioClips, audioPlayers, playheadMs, isPlaying, isPlaybackActive) {
     project.audioClips.forEach { audioClip ->
       val player = audioPlayers[audioClip.id] ?: return@forEach
       val startMs = audioClip.timelineStartMs
@@ -183,7 +184,7 @@ fun VideoPreviewPlayer(
         if (kotlin.math.abs(player.currentPosition - expectedPosition) > 300L) {
           player.seekTo(expectedPosition)
         }
-        if (isPlaying) player.play() else player.pause()
+        if (isPlaying && isPlaybackActive) player.play() else player.pause()
       }
     }
   }
@@ -225,16 +226,16 @@ fun VideoPreviewPlayer(
     }
   }
 
-  LaunchedEffect(activeClip?.volume, isRealDeviceMedia) {
-    exoPlayer.volume = if (isRealDeviceMedia) {
+  LaunchedEffect(activeClip?.volume, isRealDeviceMedia, isPlaybackActive) {
+    exoPlayer.volume = if (isRealDeviceMedia && isPlaybackActive) {
       (activeClip?.volume ?: 0f).coerceIn(0f, 1f)
     } else {
       0f
     }
   }
 
-  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.id, activeClip?.speed) {
-    if (isRealDeviceMedia && activeClip != null) {
+  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.id, activeClip?.speed, isPlaybackActive) {
+    if (isRealDeviceMedia && activeClip != null && isPlaybackActive) {
       exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
       // Source position is set atomically with setMediaItem in the source effect.
       if (isPlaying) exoPlayer.play() else exoPlayer.pause()
