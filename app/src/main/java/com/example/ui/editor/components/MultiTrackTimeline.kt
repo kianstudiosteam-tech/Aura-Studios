@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,9 +122,14 @@ fun MultiTrackTimeline(
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
+  val densityScale = LocalDensity.current.density
   val msToDp = (80f * zoom) / 1000f
   val totalTimelineWidthDp = (project.totalDurationMs * msToDp).coerceAtLeast(350f).dp
   val hScrollState = rememberScrollState()
+  fun timelinePositionToMs(positionXPx: Float): Long =
+    (((positionXPx + hScrollState.value) / densityScale) / msToDp)
+      .toLong()
+      .coerceIn(0L, project.totalDurationMs)
   val vScrollState = rememberScrollState()
   var addTrackMenuExpanded by remember { mutableStateOf(false) }
 
@@ -313,13 +319,13 @@ fun MultiTrackTimeline(
         .verticalScroll(vScrollState)
         .pointerInput(project.totalDurationMs, msToDp) {
           detectTapGestures { offset ->
-            onSeek((offset.x / msToDp).toLong())
+            onSeek(timelinePositionToMs(offset.x))
           }
         }
         .pointerInput(project.totalDurationMs, msToDp) {
           detectDragGestures { change, _ ->
             change.consume()
-            onSeek((change.position.x / msToDp).toLong())
+            onSeek(timelinePositionToMs(change.position.x))
           }
         }
     ) {
