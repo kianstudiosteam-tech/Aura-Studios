@@ -83,6 +83,9 @@ private class AuraGlShaderProgram(
     var solarizeMix = 0f
     var edgeMix = 0f
     var blurAmt = 0f
+    var radialBlur = 0f
+    var directionalAngle = 0f
+    var tiltShiftBand = 0f
     var rgbSplit = 0f
     var pixelSize = 0f
     var waveAmp = 0f
@@ -146,6 +149,9 @@ private class AuraGlShaderProgram(
       solarizeMix = maxOf(solarizeMix, spec.solarizeMix * w)
       edgeMix = maxOf(edgeMix, spec.edgeMix * w)
       blurAmt = maxOf(blurAmt, (r.blurAmount / 12f) * w)
+      radialBlur = maxOf(radialBlur, spec.radialBlurMix * w)
+      if (spec.directionalAngleDeg != 0f) directionalAngle = spec.directionalAngleDeg
+      tiltShiftBand = maxOf(tiltShiftBand, spec.tiltShiftBand * w)
       rgbSplit += (spec.rgbSplitPx / inputWidth.toFloat()) * w
       if (spec.pixelBlockPx > 1f) pixelSize = maxOf(pixelSize, (spec.pixelBlockPx / inputWidth.toFloat()) * w * 1.4f)
 
@@ -209,6 +215,7 @@ private class AuraGlShaderProgram(
       program.setFloatsUniform("uRgbBias", floatArrayOf(rgbBiasR, rgbBiasG, rgbBiasB))
       program.setFloatsUniform("uColorCtrl", floatArrayOf(contrast, saturation, sepiaMix, posterizeLevels))
       program.setFloatsUniform("uFxCtrl", floatArrayOf(solarizeMix, edgeMix, blurAmt, rgbSplit))
+      program.setFloatsUniform("uBlurShape", floatArrayOf(radialBlur, directionalAngle, tiltShiftBand))
       program.setFloatsUniform("uWarpCtrl", floatArrayOf(pixelSize, waveAmp, rippleAmp, swirlAmp))
       program.setFloatsUniform("uLensCtrl", floatArrayOf(lensWarp, mirrorMode, grainAmt, scanlineAmt))
       program.setFloatsUniform("uLightCtrl", floatArrayOf(lightLeakAmt, rainbowAmt, vignetteAmt, anamorphicAmt))
@@ -259,6 +266,7 @@ private class AuraGlShaderProgram(
       uniform vec3 uRgbBias;
       uniform vec4 uColorCtrl;   // contrast, saturation, sepia, posterize
       uniform vec4 uFxCtrl;      // solarize, edge, blur, rgbSplit
+      uniform vec3 uBlurShape;   // radial blur, directional angle, tilt-shift band
       uniform vec4 uWarpCtrl;    // pixelSize, wave, ripple, swirl
       uniform vec4 uLensCtrl;    // lensWarp, mirrorMode, grain, scanlines
       uniform vec4 uLightCtrl;   // lightLeak, rainbow, vignette, anamorphic
@@ -340,16 +348,25 @@ private class AuraGlShaderProgram(
         }
         uv = clamp(uv, vec2(0.001), vec2(0.999));
 
-        // Base + RGB Split + Blur sampling
+        // Base + RGB Split + Gaussian / directional / radial / tilt-shift blur.
         float split = uFxCtrl.w;
         float blur = uFxCtrl.z * 0.008;
+        float tiltDistance = abs(uv.y - 0.5);
+        float tiltBlur = uBlurShape.z > 0.001
+          ? smoothstep(uBlurShape.z, uBlurShape.z + 0.22, tiltDistance) * 0.0035
+          : 0.0;
+        float radialAmount = uBlurShape.x * 0.0035;
+        vec2 blurDirection = vec2(cos(radians(uBlurShape.y)), sin(radians(uBlurShape.y)));
+        vec2 radialDirection = normalize(uv - 0.5 + vec2(0.0001));
+        vec2 directionalOffset = blurDirection * (blur + tiltBlur);
+        vec2 radialOffset = radialDirection * radialAmount;
         vec4 baseColor;
-        if (blur > 0.0008) {
+        if (blur > 0.0008 || tiltBlur > 0.0001 || radialAmount > 0.0001) {
           vec4 acc = texture2D(uTexSampler, uv) * 0.4;
-          acc += texture2D(uTexSampler, clamp(uv + vec2(blur, 0.0), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv - vec2(blur, 0.0), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv + vec2(0.0, blur), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv - vec2(0.0, blur), 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv + directionalOffset + radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv - directionalOffset - radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv + directionalOffset - radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv - directionalOffset + radialOffset, 0.0, 1.0)) * 0.15;
           baseColor = acc;
         } else {
           baseColor = texture2D(uTexSampler, uv);
