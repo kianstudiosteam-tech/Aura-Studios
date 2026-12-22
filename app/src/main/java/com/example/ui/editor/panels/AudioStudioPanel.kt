@@ -203,42 +203,26 @@ fun AudioStudioPanel(
       Text(recorderError!!, style = MaterialTheme.typography.labelSmall, color = AccentRed)
     }
 
-    // Quick SFX Strip
+    // Do not offer placeholder stock effects as if they were playable files.
     Spacer(modifier = Modifier.height(10.dp))
-    Text("QUICK FOLEY & SFX", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-    Spacer(modifier = Modifier.height(6.dp))
-    Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(8.dp),
+      color = StudioSurfaceVariant,
+      border = BorderStroke(1.dp, StudioCardBorder)
     ) {
-      AudioEngine.SOUND_EFFECTS_LIBRARY.forEach { sfx ->
-        Surface(
-          modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable {
-              onAddAudioClip(
-                AudioClip(
-                  id = UUID.randomUUID().toString(),
-                  uri = sfx.uri,
-                  title = sfx.title,
-                  sourceDurationMs = sfx.durationMs,
-                  trimEndMs = sfx.durationMs
-                )
-              )
-            },
-          shape = RoundedCornerShape(8.dp),
-          color = StudioSurfaceElevated,
-          border = BorderStroke(1.dp, StudioCardBorder)
-        ) {
-          Text("+ ${sfx.title}", style = MaterialTheme.typography.labelSmall, color = AccentMint, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
-      }
+      Text(
+        "Built-in SFX are not bundled yet. Import a real audio file or record a voiceover.",
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+        modifier = Modifier.padding(10.dp)
+      )
     }
 
     // Mixer Controls for Selected Audio Clip
     if (selectedAudioClip != null) {
       Spacer(modifier = Modifier.height(12.dp))
-      PanelSlider("Volume (${(selectedAudioClip.volume * 100).toInt()}%)", selectedAudioClip.volume, 0f..1.5f, AccentMint) { v ->
+      PanelSlider("Volume (${(selectedAudioClip.volume * 100).toInt()}%)", selectedAudioClip.volume.coerceIn(0f, 1f), 0f..1f, AccentMint) { v ->
         onUpdateAudio(selectedAudioClip.id) { it.copy(volume = v) }
       }
       PanelSlider("Fade In (${selectedAudioClip.fadeInMs}ms)", selectedAudioClip.fadeInMs.toFloat(), 0f..3000f, AccentMint) { v ->
