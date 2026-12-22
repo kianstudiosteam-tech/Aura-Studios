@@ -262,6 +262,12 @@ object ExportEngine {
                       TextAnimType.BOUNCE -> if (progress < 0.2f) 0.8f + (progress / 0.2f) * 0.25f else 1f
                       else -> 1f
                     }
+                    val slideOffsetY = if (layer.animationType == TextAnimType.SLIDE_UP && progress < 0.25f) {
+                      (1f - progress / 0.25f) * 48f * baseTextScale
+                    } else 0f
+                    val glowRadius = if (layer.animationType == TextAnimType.GLOW_PULSE) {
+                      6f + kotlin.math.abs(kotlin.math.sin(progress * 6f)) * 12f
+                    } else layer.shadowBlur
 
                     val fontSizePx = (layer.fontSizeSp * baseTextScale).coerceAtLeast(8f)
                     val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -272,9 +278,15 @@ object ExportEngine {
                         layer.fontFamilyKey,
                         if (layer.isBold) Typeface.BOLD else Typeface.NORMAL
                       )
-                      if (layer.hasShadow) {
-                        val shadow = runCatching { Color.parseColor(layer.shadowColorHex) }.getOrDefault(Color.BLACK)
-                        setShadowLayer(layer.shadowBlur * baseTextScale, 2f, 2f, shadow)
+                      if (layer.hasShadow || layer.animationType == TextAnimType.GLOW_PULSE) {
+                        val shadow = if (layer.animationType == TextAnimType.GLOW_PULSE) color
+                          else runCatching { Color.parseColor(layer.shadowColorHex) }.getOrDefault(Color.BLACK)
+                        setShadowLayer(
+                          glowRadius * baseTextScale,
+                          if (layer.animationType == TextAnimType.GLOW_PULSE) 0f else 2f,
+                          if (layer.animationType == TextAnimType.GLOW_PULSE) 0f else 2f,
+                          shadow
+                        )
                       }
                     }
                     val alignment = when (layer.alignment) {
@@ -291,7 +303,7 @@ object ExportEngine {
                       .build()
 
                     val centerX = canvas.width * layer.positionX.coerceIn(0f, 1f)
-                    val centerY = canvas.height * layer.positionY.coerceIn(0f, 1f)
+                    val centerY = canvas.height * layer.positionY.coerceIn(0f, 1f) + slideOffsetY
                     val left = centerX - layout.width / 2f
                     val top = centerY - layout.height / 2f
                     canvas.save()
