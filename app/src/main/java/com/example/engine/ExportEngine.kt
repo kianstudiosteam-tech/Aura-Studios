@@ -132,8 +132,9 @@ object ExportEngine {
     val safeName = project.name.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "AuraExport" }
     val outputFile = File(outputDir, "${safeName}_${System.currentTimeMillis()}.mp4")
 
-    val hasOnlyRealFiles = project.videoClips.isNotEmpty() &&
-      project.videoClips.all { !it.uri.startsWith("sample://") }
+    val mainVideoClips = project.videoClips.filter { it.trackIndex == 0 }
+    val hasOnlyRealFiles = mainVideoClips.isNotEmpty() &&
+      mainVideoClips.all { !it.uri.startsWith("sample://") }
 
     // sample:// entries are editor placeholders, not decodable media files.
     // The old fallback silently exported a generated gradient/title card and
@@ -143,6 +144,25 @@ object ExportEngine {
       trySend(
         ExportState.Error(
           "برای خروجی واقعی، کلیپ نمونه را با یک ویدیوی واردشده از دستگاه جایگزین کنید. کلیپ‌های sample:// فایل ویدیویی واقعی ندارند."
+        )
+      )
+      close()
+      return@callbackFlow
+    }
+
+    val unsupportedVideoTracks = project.videoClips.any { it.trackIndex != 0 }
+    val unsupportedClipEdits = mainVideoClips.any { clip ->
+      clip.isReversed || clip.isFreezeFrame || clip.speed != 1f ||
+        clip.speedCurve != com.example.core.model.SpeedCurveType.UNIFORM ||
+        clip.opacity != 1f || clip.maskType != com.example.core.model.MaskType.NONE ||
+        clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
+        clip.cropRight != 1f || clip.cropBottom != 1f ||
+        clip.transitionType != com.example.core.model.TransitionType.NONE
+    }
+    if (unsupportedVideoTracks || unsupportedClipEdits || project.overlays.isNotEmpty()) {
+      trySend(
+        ExportState.Error(
+          "این پروژه از قابلیت‌هایی استفاده می‌کند که هنوز در مسیر خروجی نهایی پیاده‌سازی نشده‌اند (مثل لایه ویدیویی دوم، ترنزیشن، سرعت متغیر، ماسک یا Overlay). برای جلوگیری از خروجی ناقص، فعلاً Export متوقف شد."
         )
       )
       close()
@@ -179,7 +199,10 @@ object ExportEngine {
 
       mainHandler.post {
         try {
-          val editedVideoItems = project.videoClips.map { clip ->
+          var clipTimelineCursorMs = 0L
+          val editedVideoItems = mainVideoClips.map { clip ->
+            val clipTimelineStartMs = clipTimelineCursorMs
+            clipTimelineCursorMs += clip.effectiveDurationMs
             val mediaItem = MediaItem.Builder()
               .setUri(clip.uri)
               .setClippingConfiguration(
@@ -208,7 +231,7 @@ object ExportEngine {
             if (project.textLayers.isNotEmpty()) {
               val textOverlay = object : CanvasOverlay(true) {
                 override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
-                  val frameTimeMs = clip.timelineStartMs + (presentationTimeUs / 1000L)
+                  val frameTimeMs = clipTimelineStartMs + (presentationTimeUs / 1000L)
                   val baseTextScale = minOf(canvas.width, canvas.height) / 390f
                   project.textLayers.forEach { layer ->
                     val layerEndMs = layer.timelineStartMs + layer.durationMs.coerceAtLeast(1L)
