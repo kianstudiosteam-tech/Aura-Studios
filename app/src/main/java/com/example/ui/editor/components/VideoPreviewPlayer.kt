@@ -153,7 +153,9 @@ fun VideoPreviewPlayer(
       } catch (_: Exception) {
       }
       val mediaItem = MediaItem.fromUri(Uri.parse(activeClip.uri))
-      exoPlayer.setMediaItem(mediaItem)
+      // Set the source timestamp together with the media item. This avoids a
+      // race where a separate playback effect seeks before the new item is ready.
+      exoPlayer.setMediaItem(mediaItem, activeState?.localTimeMs ?: activeClip.trimStartMs)
       exoPlayer.prepare()
     } else {
       try {
@@ -167,10 +169,7 @@ fun VideoPreviewPlayer(
   LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.id, activeClip?.speed) {
     if (isRealDeviceMedia && activeClip != null) {
       exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
-      // A newly selected clip must start at its timeline-derived source position.
-      // Otherwise ExoPlayer can remain paused at the previous item while the
-      // ViewModel playhead continues advancing.
-      exoPlayer.seekTo(activeState?.localTimeMs ?: activeClip.trimStartMs)
+      // Source position is set atomically with setMediaItem in the source effect.
       if (isPlaying) exoPlayer.play() else exoPlayer.pause()
     } else {
       exoPlayer.pause()
