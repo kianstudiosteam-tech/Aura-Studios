@@ -135,7 +135,7 @@ object VideoEngine {
       SpeedCurveType.FLASH_IN -> 1.40
       SpeedCurveType.FLASH_OUT -> 1.50
     }
-    val sourceOffset = offsetMs.toDouble() * clip.speed.coerceIn(0.2f, 5.0f) *
+    val sourceOffset = safeTotalMs.toDouble() * clip.speed.coerceIn(0.2f, 5.0f) *
       (integrated / average)
     return sourceOffset.toLong().coerceIn(0L, (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L))
   }
