@@ -467,6 +467,16 @@ fun VideoPreviewPlayer(
           }
           MaskType.NONE -> RectangleShape
         }
+        val transitionShape = if (transitionType == TransitionType.WIPE_RIGHT && transitionProgress > 0f) {
+          GenericShape { size, _ ->
+            val visibleWidth = size.width * (1f - transitionProgress.coerceIn(0f, 1f))
+            moveTo(0f, 0f)
+            lineTo(visibleWidth, 0f)
+            lineTo(visibleWidth, size.height)
+            lineTo(0f, size.height)
+            close()
+          }
+        } else RectangleShape
 
         val cropScaleX = 1f / (activeClip.cropRight - activeClip.cropLeft).coerceIn(0.2f, 1f)
         val cropScaleY = 1f / (activeClip.cropBottom - activeClip.cropTop).coerceIn(0.2f, 1f)
@@ -492,13 +502,23 @@ fun VideoPreviewPlayer(
           modifier = Modifier
             .fillMaxSize()
             .clip(maskShape)
+            .clip(transitionShape)
             .graphicsLayer {
+              val transitionOffsetX = when (transitionType) {
+                TransitionType.SLIDE_LEFT -> -size.width * transitionProgress
+                TransitionType.GLITCH_CUT -> kotlin.math.sin(transitionProgress * 95f) * size.width * 0.012f
+                else -> 0f
+              }
+              val transitionAlpha = when (transitionType) {
+                TransitionType.CROSSFADE, TransitionType.DISSOLVE -> 1f - transitionProgress
+                else -> 1f
+              }
               scaleX = motionScaleX
               scaleY = motionScaleY
               rotationZ = activeState.interpolatedRotation + (if (useCanvasMotion) cameraMotion.rotationDeg else 0f)
-              translationX = (activeState.interpolatedOffsetX + (if (useCanvasMotion) cameraMotion.offsetXNorm else 0f)) * size.width
+              translationX = (activeState.interpolatedOffsetX + (if (useCanvasMotion) cameraMotion.offsetXNorm else 0f)) * size.width + transitionOffsetX
               translationY = (activeState.interpolatedOffsetY + (if (useCanvasMotion) cameraMotion.offsetYNorm else 0f)) * size.height
-              alpha = activeState.interpolatedOpacity.coerceIn(0f, 1f)
+              alpha = activeState.interpolatedOpacity.coerceIn(0f, 1f) * transitionAlpha
             }
             .then(
               if (totalBlurDp > 0.4f && useCanvasMotion) {

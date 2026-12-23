@@ -124,6 +124,30 @@ class VideoEngineTest {
   }
 
   @Test
+  fun transitionProgressStartsAtConfiguredWindowAndReachesOneAtCut() {
+    val first = VideoClip(
+      id = "transition-a",
+      uri = "a",
+      title = "A",
+      sourceDurationMs = 4000L,
+      trimEndMs = 4000L,
+      transitionType = com.example.core.model.TransitionType.CROSSFADE,
+      transitionDurationMs = 1000L
+    )
+    val second = VideoClip(
+      id = "transition-b",
+      uri = "b",
+      title = "B",
+      sourceDurationMs = 3000L,
+      trimEndMs = 3000L
+    )
+
+    assertEquals(0f, VideoEngine.resolveActiveClip(listOf(first, second), 2500L)!!.transitionProgress, 0.001f)
+    assertEquals(0.5f, VideoEngine.resolveActiveClip(listOf(first, second), 3500L)!!.transitionProgress, 0.001f)
+    assertEquals(1f, VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!.transitionProgress, 0.001f)
+  }
+
+  @Test
   fun reversePlaybackRespectsTrimRangeAndMovesBackwardAcrossTimeline() {
     val clip = VideoClip(
       id = "reverse-trim",
