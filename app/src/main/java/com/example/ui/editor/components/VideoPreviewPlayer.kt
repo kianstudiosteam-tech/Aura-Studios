@@ -112,6 +112,7 @@ fun VideoPreviewPlayer(
   previewEffect: VideoEffectItem? = null,
   hardwareAcceleration: Boolean = true,
   isPlaybackActive: Boolean = true,
+  usePlayerClock: Boolean = true,
   onPlaybackPositionChanged: (Long) -> Unit = {}
 ) {
   val context = LocalContext.current
@@ -269,15 +270,22 @@ fun VideoPreviewPlayer(
   }
 
   LaunchedEffect(
+    playheadMs,
     isPlaying,
     isRealDeviceMedia,
     activeClip?.id,
     activeClip?.speed,
+    activeClip?.speedCurve,
     activeClip?.isFreezeFrame,
     isPlaybackActive
   ) {
     if (isRealDeviceMedia && activeClip != null && isPlaybackActive) {
-      exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
+      val timelineOffsetMs = (playheadMs - clipStartTimelineMs)
+        .coerceIn(0L, activeClip.effectiveDurationMs)
+      val targetSpeed = VideoEngine.playbackSpeedAtTimelinePosition(activeClip, timelineOffsetMs)
+      if (abs(exoPlayer.playbackParameters.speed - targetSpeed) > 0.02f) {
+        exoPlayer.setPlaybackSpeed(targetSpeed)
+      }
       // Freeze-frame clips keep their selected source frame while the timeline
       // clock continues; sending them through normal playback would unfreeze them.
       if (isPlaying && !activeClip.isFreezeFrame) exoPlayer.play() else exoPlayer.pause()
@@ -302,13 +310,14 @@ fun VideoPreviewPlayer(
   LaunchedEffect(
     isPlaying,
     isPlaybackActive,
+    usePlayerClock,
     isRealDeviceMedia,
     activeClip?.id,
     activeClip?.trimStartMs,
     activeClip?.speed,
     clipStartTimelineMs
   ) {
-    if (isPlaying && isPlaybackActive && isRealDeviceMedia && activeClip != null) {
+    if (isPlaying && isPlaybackActive && usePlayerClock && isRealDeviceMedia && activeClip != null) {
       while (true) {
         if (exoPlayer.playbackState == Player.STATE_ENDED) {
           playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
