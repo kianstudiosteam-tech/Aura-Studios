@@ -218,6 +218,10 @@ fun VideoPreviewPlayer(
   LaunchedEffect(
     activeClip?.id,
     activeClip?.uri,
+    activeClip?.trimStartMs,
+    activeClip?.trimEndMs,
+    activeClip?.isFreezeFrame,
+    activeClip?.freezeFrameAtMs,
     activeClip?.effects,
     activeClip?.filterType,
     grading,
@@ -264,17 +268,25 @@ fun VideoPreviewPlayer(
     }
   }
 
-  LaunchedEffect(isPlaying, isRealDeviceMedia, activeClip?.id, activeClip?.speed, isPlaybackActive) {
+  LaunchedEffect(
+    isPlaying,
+    isRealDeviceMedia,
+    activeClip?.id,
+    activeClip?.speed,
+    activeClip?.isFreezeFrame,
+    isPlaybackActive
+  ) {
     if (isRealDeviceMedia && activeClip != null && isPlaybackActive) {
       exoPlayer.setPlaybackSpeed(activeClip.speed.coerceIn(0.25f, 4f))
-      // Source position is set atomically with setMediaItem in the source effect.
-      if (isPlaying) exoPlayer.play() else exoPlayer.pause()
+      // Freeze-frame clips keep their selected source frame while the timeline
+      // clock continues; sending them through normal playback would unfreeze them.
+      if (isPlaying && !activeClip.isFreezeFrame) exoPlayer.play() else exoPlayer.pause()
     } else {
       exoPlayer.pause()
     }
   }
 
-  LaunchedEffect(playheadMs, isPlaying, isRealDeviceMedia) {
+  LaunchedEffect(playheadMs, activeState?.localTimeMs, isPlaying, isRealDeviceMedia) {
     if (isRealDeviceMedia && activeState != null) {
       val target = activeState.localTimeMs
       // A large discrepancy means the user scrubbed the timeline. Small
