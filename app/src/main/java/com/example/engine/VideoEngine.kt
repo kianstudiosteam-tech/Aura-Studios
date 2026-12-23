@@ -44,13 +44,21 @@ object VideoEngine {
     for (i in mainClips.indices) {
       val clip = mainClips[i]
       val duration = clip.effectiveDurationMs
-      val clipEnd = accumulatedMs + duration
+      if (i > 0) {
+        val previous = mainClips[i - 1]
+        if (previous.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+          previous.transitionType == com.example.core.model.TransitionType.DISSOLVE) {
+          accumulatedMs -= previous.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, duration))
+        }
+      }
+      val clipStartMs = accumulatedMs
+      val clipEnd = clipStartMs + duration
 
       // Timeline clips occupy half-open intervals so an exact cut point
       // resolves to the next clip rather than briefly keeping the previous one.
-      if ((playheadMs >= accumulatedMs && playheadMs < clipEnd) ||
+      if ((playheadMs >= clipStartMs && playheadMs < clipEnd) ||
         (i == mainClips.lastIndex && playheadMs == clipEnd)) {
-        val rawOffset = (playheadMs - accumulatedMs).coerceAtLeast(0L)
+        val rawOffset = (playheadMs - clipStartMs).coerceAtLeast(0L)
         val localOffset = if (clip.isFreezeFrame) 0L else sourceOffsetAtTimelinePosition(clip, rawOffset, duration)
         val localTime = if (clip.isFreezeFrame) {
           clip.freezeFrameAtMs.coerceIn(0L, clip.sourceDurationMs)
@@ -62,8 +70,13 @@ object VideoEngine {
 
         val nextClip = mainClips.getOrNull(i + 1)
         val remainingInClip = clipEnd - playheadMs
-        val transitionProgress = if (nextClip != null && remainingInClip <= clip.transitionDurationMs && clip.transitionDurationMs > 0) {
-          1f - (remainingInClip.toFloat() / clip.transitionDurationMs.toFloat())
+        val transitionDurationMs = if (nextClip != null &&
+          (clip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+            clip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+          clip.transitionDurationMs.coerceIn(1L, minOf(duration, nextClip.effectiveDurationMs))
+        } else clip.transitionDurationMs.coerceIn(0L, duration)
+        val transitionProgress = if (nextClip != null && remainingInClip <= transitionDurationMs && transitionDurationMs > 0L) {
+          1f - (remainingInClip.toFloat() / transitionDurationMs.toFloat())
         } else {
           0f
         }
@@ -72,7 +85,7 @@ object VideoEngine {
         return ActiveClipState(
           clip = clip,
           clipIndex = i,
-          clipStartTimelineMs = accumulatedMs,
+          clipStartTimelineMs = clipStartMs,
           localTimeMs = localTime,
           nextClip = nextClip,
           transitionProgress = transitionProgress.coerceIn(0f, 1f),
