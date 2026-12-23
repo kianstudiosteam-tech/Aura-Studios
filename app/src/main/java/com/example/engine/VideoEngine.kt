@@ -105,6 +105,11 @@ object VideoEngine {
     totalMs: Long
   ): Long {
     val safeTotalMs = totalMs.coerceAtLeast(1L)
+    val trimSpanMs = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L)
+    // Avoid floating-point truncation (for example 3999.999...) at the exact
+    // timeline endpoint; the normalized curve must land exactly on trimEndMs.
+    if (offsetMs >= safeTotalMs) return trimSpanMs
+
     val progress = (offsetMs.toDouble() / safeTotalMs.toDouble()).coerceIn(0.0, 1.0)
 
     fun integratePiecewise(
