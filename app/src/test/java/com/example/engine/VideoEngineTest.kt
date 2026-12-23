@@ -140,6 +140,32 @@ class VideoEngineTest {
   }
 
   @Test
+  fun pipTrackTimelineRejectsOverlapsAndClipsBeyondMainVideo() {
+    val first = VideoClip(
+      id = "pip-a",
+      uri = "content://pip-a",
+      title = "PIP A",
+      trackIndex = 1,
+      timelineStartMs = 1000L,
+      sourceDurationMs = 2000L,
+      trimEndMs = 2000L
+    )
+    val second = VideoClip(
+      id = "pip-b",
+      uri = "content://pip-b",
+      title = "PIP B",
+      trackIndex = 1,
+      timelineStartMs = 3000L,
+      sourceDurationMs = 1000L,
+      trimEndMs = 1000L
+    )
+
+    assertTrue(ExportEngine.isPipTrackTimelineSupported(listOf(first, second), 5000L))
+    assertTrue(!ExportEngine.isPipTrackTimelineSupported(listOf(first, second.copy(timelineStartMs = 2500L)), 5000L))
+    assertTrue(!ExportEngine.isPipTrackTimelineSupported(listOf(second.copy(timelineStartMs = 4500L)), 5000L))
+  }
+
+  @Test
   fun transitionProgressStartsAtConfiguredWindowAndReachesOneAtCut() {
     val first = VideoClip(
       id = "transition-a",

@@ -34,8 +34,10 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Size
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
@@ -45,6 +47,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoCompositorSettings
 import com.example.core.model.FilterType
 import com.example.core.model.OverlayKind
 import com.example.core.model.Project
@@ -144,6 +147,27 @@ object ExportEngine {
       isUniformSpeedExportSupported(clip)
     }
 
+  /** Validates secondary tracks before they are composed as full-duration PIP sequences. */
+  fun isPipTrackTimelineSupported(clips: List<VideoClip>, mainDurationMs: Long): Boolean {
+    if (clips.isEmpty()) return true
+    return clips.groupBy { it.trackIndex }.values.all { trackClips ->
+      val ordered = trackClips.sortedBy { it.timelineStartMs }
+      ordered.all { clip ->
+        clip.trackIndex > 0 &&
+          clip.timelineStartMs >= 0L &&
+          clip.timelineStartMs + clip.effectiveDurationMs <= mainDurationMs &&
+          isClipExportSupported(clip) &&
+          clip.keyframes.isEmpty() &&
+          !clip.chromaKey.enabled &&
+          clip.cropLeft == 0f && clip.cropTop == 0f &&
+          clip.cropRight == 1f && clip.cropBottom == 1f &&
+          clip.transitionType == com.example.core.model.TransitionType.NONE
+      } && ordered.zipWithNext().all { (first, second) ->
+        first.timelineStartMs + first.effectiveDurationMs <= second.timelineStartMs
+      }
+    }
+  }
+
   fun estimateFileSizeMb(durationSeconds: Float, bitrateMbps: Float, audioKbps: Int = 320): Float {
     val videoMb = (durationSeconds * bitrateMbps) / 8f
     val audioMb = (durationSeconds * (audioKbps / 1000f)) / 8f
@@ -161,8 +185,10 @@ object ExportEngine {
     val outputFile = File(outputDir, "${safeName}_${System.currentTimeMillis()}.mp4")
 
     val mainVideoClips = project.videoClips.filter { it.trackIndex == 0 }
+    val secondaryVideoClips = project.videoClips.filter { it.trackIndex > 0 }
+    val mainVideoDurationMs = mainVideoClips.sumOf { it.effectiveDurationMs }
     val hasOnlyRealFiles = mainVideoClips.isNotEmpty() &&
-      mainVideoClips.all { !it.uri.startsWith("sample://") }
+      project.videoClips.all { !it.uri.startsWith("sample://") }
 
     // sample:// entries are editor placeholders, not decodable media files.
     // The old fallback silently exported a generated gradient/title card and
@@ -178,7 +204,7 @@ object ExportEngine {
       return@callbackFlow
     }
 
-    val unsupportedVideoTracks = project.videoClips.any { it.trackIndex != 0 }
+    val unsupportedVideoTracks = !isPipTrackTimelineSupported(secondaryVideoClips, mainVideoDurationMs)
     val unsupportedClipEdits = mainVideoClips.any { clip ->
       !isClipExportSupported(clip) ||
         clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
@@ -237,7 +263,7 @@ object ExportEngine {
     // treats a still image with an explicit duration as a normal video segment.
     val freezeFrameFiles = try {
       withContext(Dispatchers.IO) {
-        mainVideoClips.filter { it.isFreezeFrame }.associate { clip ->
+        project.videoClips.filter { it.isFreezeFrame }.associate { clip ->
           clip.id to extractFreezeFrameImage(context, clip, outputDir)
         }
       }
@@ -250,6 +276,10 @@ object ExportEngine {
 
     // Generate timeline silence files off the main thread; large offsets must
     // never block the UI while the Transformer composition is being assembled.
+    val transparentImageFile = if (secondaryVideoClips.isNotEmpty()) {
+      withContext(Dispatchers.IO) { createTransparentImage(File(outputDir, "pip_transparent.png")) }
+    } else null
+
     val silenceFiles = withContext(Dispatchers.IO) {
       project.audioClips.filter { it.timelineStartMs > 0L }.associate { audioClip ->
         audioClip.id to createSilenceWav(
@@ -467,7 +497,88 @@ object ExportEngine {
           }
 
           val videoSeq = EditedMediaItemSequence.withVideoFrom(editedVideoItems)
-          val sequences = mutableListOf(videoSeq)
+          val secondaryTrackIndexes = secondaryVideoClips.map { it.trackIndex }.distinct().sorted()
+          val secondarySequences = secondaryTrackIndexes.map { trackIndex ->
+            val trackItems = mutableListOf<EditedMediaItem>()
+            var trackCursorMs = 0L
+            val transparentFile = transparentImageFile
+              ?: throw IllegalStateException("PIP transparent frame was not prepared.")
+            secondaryVideoClips.filter { it.trackIndex == trackIndex }
+              .sortedBy { it.timelineStartMs }
+              .forEach { clip ->
+                if (clip.timelineStartMs > trackCursorMs) {
+                  trackItems.add(
+                    createTransparentGapItem(
+                      transparentFile,
+                      clip.timelineStartMs - trackCursorMs,
+                      settings.fps
+                    )
+                  )
+                }
+                val layerMediaItem = if (clip.isFreezeFrame) {
+                  val stillFile = freezeFrameFiles[clip.id]
+                    ?: throw IllegalStateException("PIP freeze-frame image was not prepared.")
+                  MediaItem.Builder()
+                    .setUri(Uri.fromFile(stillFile))
+                    .setImageDurationMs(clip.effectiveDurationMs)
+                    .build()
+                } else {
+                  MediaItem.Builder()
+                    .setUri(clip.uri)
+                    .setClippingConfiguration(
+                      MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.trimStartMs)
+                        .setEndPositionMs(clip.trimEndMs)
+                        .build()
+                    )
+                    .build()
+                }
+                val layerEffects = mutableListOf<Effect>()
+                if (clip.rotationDegrees != 0) {
+                  layerEffects.add(
+                    ScaleAndRotateTransformation.Builder()
+                      .setRotationDegrees(clip.rotationDegrees.toFloat())
+                      .build()
+                  )
+                }
+                layerEffects.addAll(EffectEngine.buildMedia3EffectsForClip(clip))
+                layerEffects.add(
+                  Presentation.createForWidthAndHeight(
+                    settings.width,
+                    settings.height,
+                    Presentation.LAYOUT_SCALE_TO_FIT
+                  )
+                )
+                val layerBuilder = EditedMediaItem.Builder(layerMediaItem)
+                  .setRemoveAudio(true)
+                  .setFrameRate(settings.fps.coerceIn(24, 60))
+                  .setEffects(androidx.media3.transformer.Effects(emptyList(), layerEffects))
+                if (!clip.isFreezeFrame && clip.speed != 1f) {
+                  val speed = clip.speed.coerceIn(0.2f, 5f)
+                  layerBuilder.setSpeed(object : SpeedProvider {
+                    override fun getSpeed(timeUs: Long): Float = speed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                  })
+                }
+                trackItems.add(layerBuilder.build())
+                trackCursorMs = clip.timelineStartMs + clip.effectiveDurationMs
+              }
+            if (trackCursorMs < mainVideoDurationMs) {
+              trackItems.add(
+                createTransparentGapItem(
+                  transparentFile,
+                  mainVideoDurationMs - trackCursorMs,
+                  settings.fps
+                )
+              )
+            }
+            EditedMediaItemSequence.withVideoFrom(trackItems)
+          }
+
+          // Register PIP sequences first (top layers), then the main video sequence.
+          val sequences = mutableListOf<EditedMediaItemSequence>()
+          sequences.addAll(secondarySequences)
+          sequences.add(videoSeq)
 
           // Keep every audio clip in its own sequence. This allows overlapping
           // clips and uses a real silent WAV prefix to preserve timelineStartMs.
@@ -523,7 +634,33 @@ object ExportEngine {
             sequences.add(EditedMediaItemSequence.withAudioFrom(audioItems))
           }
 
-          val composition = Composition.Builder(sequences).build()
+          val compositionBuilder = Composition.Builder(sequences)
+          if (secondaryTrackIndexes.isNotEmpty()) {
+            compositionBuilder.setVideoCompositorSettings(object : VideoCompositorSettings {
+              override fun getOutputSize(inputSizes: List<Size>): Size = inputSizes.last()
+
+              override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+                val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
+                  ?: return OverlaySettings.Builder().build()
+                val timeMs = presentationTimeUs / 1000L
+                val activeLayer = secondaryVideoClips.firstOrNull { clip ->
+                  clip.trackIndex == trackIndex &&
+                    timeMs >= clip.timelineStartMs &&
+                    timeMs < clip.timelineStartMs + clip.effectiveDurationMs
+                } ?: return OverlaySettings.Builder().setAlphaScale(0f).build()
+                val pipScale = (0.34f * activeLayer.scale.coerceIn(0.25f, 2.5f)).coerceIn(0.08f, 0.85f)
+                val anchorX = (0.72f + activeLayer.offsetX.coerceIn(-1f, 1f) * 0.45f).coerceIn(-1f, 1f)
+                val anchorY = (-0.72f - activeLayer.offsetY.coerceIn(-1f, 1f) * 0.45f).coerceIn(-1f, 1f)
+                return OverlaySettings.Builder()
+                  .setScale(pipScale, pipScale)
+                  .setOverlayFrameAnchor(1f, -1f)
+                  .setBackgroundFrameAnchor(anchorX, anchorY)
+                  .setAlphaScale(activeLayer.opacity.coerceIn(0f, 1f))
+                  .build()
+              }
+            })
+          }
+          val composition = compositionBuilder.build()
           val mimeType = if (settings.videoCodec.contains("H.265")) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
 
           val builtTransformer = Transformer.Builder(context)
@@ -532,6 +669,7 @@ object ExportEngine {
               override fun onCompleted(composition: Composition, result: ExportResult) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
                 freezeFrameFiles.values.forEach { it.delete() }
+                transparentImageFile?.delete()
                 overlayBitmaps.values.forEach { it.recycle() }
                 launch(Dispatchers.IO) {
                   val galleryUri = saveToMediaStore(context, outputFile, safeName)
@@ -587,6 +725,7 @@ object ExportEngine {
           mainHandler.post(runnable)
         } catch (e: Exception) {
           freezeFrameFiles.values.forEach { it.delete() }
+          transparentImageFile?.delete()
           overlayBitmaps.values.forEach { it.recycle() }
           trySend(ExportState.Error("Failed to start Media3 Transformer: ${e.localizedMessage}"))
           close()
@@ -794,6 +933,31 @@ object ExportEngine {
     } catch (_: Exception) {
       null
     }
+  }
+
+  private fun createTransparentImage(file: File): File {
+    file.parentFile?.mkdirs()
+    val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+    try {
+      file.outputStream().buffered().use { output ->
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+          throw IllegalStateException("Could not prepare transparent PIP padding image.")
+        }
+      }
+    } finally {
+      bitmap.recycle()
+    }
+    return file
+  }
+
+  private fun createTransparentGapItem(file: File, durationMs: Long, fps: Int): EditedMediaItem {
+    val image = MediaItem.Builder()
+      .setUri(Uri.fromFile(file))
+      .setImageDurationMs(durationMs.coerceAtLeast(1L))
+      .build()
+    return EditedMediaItem.Builder(image)
+      .setFrameRate(fps.coerceIn(24, 60))
+      .build()
   }
 
   private fun loadOverlayBitmap(context: Context, uriString: String): Bitmap? {
