@@ -13,6 +13,7 @@ import com.example.core.effects.EffectCatalog
 import com.example.core.effects.EffectOverlayMode
 import com.example.core.effects.EffectWarpMode
 import com.example.core.model.VideoEffectItem
+import com.example.core.model.MaskType
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 fragment shader effect compatible with both
@@ -21,15 +22,17 @@ import com.example.core.model.VideoEffectItem
 @UnstableApi
 class AuraGlEffect(
   private val clipEffects: List<VideoEffectItem>,
-  private val clipDurationMs: Long
+  private val clipDurationMs: Long,
+  private val maskType: MaskType = MaskType.NONE,
+  private val maskFeather: Float = 0.1f
 ) : GlEffect {
 
   override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram {
-    return AuraGlShaderProgram(clipEffects, clipDurationMs, useHdr)
+    return AuraGlShaderProgram(clipEffects, clipDurationMs, maskType, maskFeather, useHdr)
   }
 
   override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
-    return clipEffects.none { it.enabled && it.intensity > 0.01f && it.opacity > 0.01f }
+    return maskType == MaskType.NONE && clipEffects.none { it.enabled && it.intensity > 0.01f && it.opacity > 0.01f }
   }
 }
 
@@ -37,6 +40,8 @@ class AuraGlEffect(
 private class AuraGlShaderProgram(
   private val clipEffects: List<VideoEffectItem>,
   private val clipDurationMs: Long,
+  private val maskType: MaskType,
+  private val maskFeather: Float,
   useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, 1) {
 
@@ -83,6 +88,9 @@ private class AuraGlShaderProgram(
     var solarizeMix = 0f
     var edgeMix = 0f
     var blurAmt = 0f
+    var radialBlur = 0f
+    var directionalAngle = 0f
+    var tiltShiftBand = 0f
     var rgbSplit = 0f
     var pixelSize = 0f
     var waveAmp = 0f
@@ -96,6 +104,15 @@ private class AuraGlShaderProgram(
     var rainbowAmt = 0f
     var vignetteAmt = 0f
     var anamorphicAmt = 0f
+    var hueShiftDeg = 0f
+    var invertMix = 0f
+    var duotoneMix = 0f
+    var duotoneLowR = 0f
+    var duotoneLowG = 0f
+    var duotoneLowB = 0f
+    var duotoneHighR = 1f
+    var duotoneHighG = 1f
+    var duotoneHighB = 1f
     var tintR = 0.13f
     var tintG = 0.83f
     var tintB = 0.93f
@@ -116,16 +133,48 @@ private class AuraGlShaderProgram(
       contrast *= lerp(1f, spec.contrast, w)
       saturation *= lerp(1f, spec.saturation, w)
       sepiaMix = maxOf(sepiaMix, spec.sepiaMix * w)
+      hueShiftDeg += spec.hueShift * w
+      invertMix = maxOf(invertMix, spec.invertMix * w)
+      if (spec.duotoneLowHex != null && spec.duotoneHighHex != null) {
+        try {
+          val low = android.graphics.Color.parseColor(spec.duotoneLowHex)
+          val high = android.graphics.Color.parseColor(spec.duotoneHighHex)
+          duotoneLowR = android.graphics.Color.red(low) / 255f
+          duotoneLowG = android.graphics.Color.green(low) / 255f
+          duotoneLowB = android.graphics.Color.blue(low) / 255f
+          duotoneHighR = android.graphics.Color.red(high) / 255f
+          duotoneHighG = android.graphics.Color.green(high) / 255f
+          duotoneHighB = android.graphics.Color.blue(high) / 255f
+          duotoneMix = maxOf(duotoneMix, w)
+        } catch (_: IllegalArgumentException) {
+          // Ignore malformed catalog colors and keep the remaining effect active.
+        }
+      }
       if (spec.posterizeLevels > 0) posterizeLevels = spec.posterizeLevels.toFloat()
       solarizeMix = maxOf(solarizeMix, spec.solarizeMix * w)
       edgeMix = maxOf(edgeMix, spec.edgeMix * w)
       blurAmt = maxOf(blurAmt, (r.blurAmount / 12f) * w)
+      radialBlur = maxOf(radialBlur, spec.radialBlurMix * w)
+      if (spec.directionalAngleDeg != 0f) directionalAngle = spec.directionalAngleDeg
+      tiltShiftBand = maxOf(tiltShiftBand, spec.tiltShiftBand * w)
       rgbSplit += (spec.rgbSplitPx / inputWidth.toFloat()) * w
       if (spec.pixelBlockPx > 1f) pixelSize = maxOf(pixelSize, (spec.pixelBlockPx / inputWidth.toFloat()) * w * 1.4f)
 
       when (spec.warpMode) {
         EffectWarpMode.WAVE, EffectWarpMode.HEAT_HAZE, EffectWarpMode.LIQUID, EffectWarpMode.WAVY_GLASS ->
           waveAmp += 0.024f * spec.warpAmount.coerceAtLeast(0.4f) * w
+        EffectWarpMode.PIXEL_WARP -> {
+          waveAmp += 0.018f * spec.warpAmount.coerceAtLeast(0.4f) * w
+          if (spec.pixelBlockPx <= 1f) pixelSize = maxOf(pixelSize, 0.018f * w)
+        }
+        EffectWarpMode.PERSPECTIVE -> {
+          lensWarp += 0.24f * spec.warpAmount.coerceAtLeast(0.4f) * w
+          waveAmp += 0.008f * w
+        }
+        EffectWarpMode.ECHO_TRAIL -> {
+          rgbSplit += 0.006f * spec.warpAmount.coerceAtLeast(0.4f) * w
+          blurAmt = maxOf(blurAmt, 0.35f * w)
+        }
         EffectWarpMode.RIPPLE -> rippleAmp += 0.032f * spec.warpAmount.coerceAtLeast(0.4f) * w
         EffectWarpMode.SWIRL -> swirlAmp += 2.2f * spec.warpAmount.coerceAtLeast(0.4f) * w
         EffectWarpMode.BULGE, EffectWarpMode.FISHEYE, EffectWarpMode.BARREL ->
@@ -171,10 +220,25 @@ private class AuraGlShaderProgram(
       program.setFloatsUniform("uRgbBias", floatArrayOf(rgbBiasR, rgbBiasG, rgbBiasB))
       program.setFloatsUniform("uColorCtrl", floatArrayOf(contrast, saturation, sepiaMix, posterizeLevels))
       program.setFloatsUniform("uFxCtrl", floatArrayOf(solarizeMix, edgeMix, blurAmt, rgbSplit))
+      program.setFloatsUniform("uBlurShape", floatArrayOf(radialBlur, directionalAngle, tiltShiftBand))
       program.setFloatsUniform("uWarpCtrl", floatArrayOf(pixelSize, waveAmp, rippleAmp, swirlAmp))
       program.setFloatsUniform("uLensCtrl", floatArrayOf(lensWarp, mirrorMode, grainAmt, scanlineAmt))
       program.setFloatsUniform("uLightCtrl", floatArrayOf(lightLeakAmt, rainbowAmt, vignetteAmt, anamorphicAmt))
+      program.setFloatsUniform("uToneCtrl", floatArrayOf(hueShiftDeg, invertMix, duotoneMix, 0f))
+      program.setFloatsUniform("uDuotoneLow", floatArrayOf(duotoneLowR, duotoneLowG, duotoneLowB))
+      program.setFloatsUniform("uDuotoneHigh", floatArrayOf(duotoneHighR, duotoneHighG, duotoneHighB))
       program.setFloatsUniform("uTintColor", floatArrayOf(tintR, tintG, tintB))
+      val maskCode = when (maskType) {
+        MaskType.NONE -> 0f
+        MaskType.CIRCLE -> 1f
+        MaskType.RECTANGLE -> 2f
+        MaskType.LINEAR_TOP -> 3f
+        MaskType.SPLIT_VERTICAL -> 4f
+      }
+      program.setFloatsUniform(
+        "uMaskCtrl",
+        floatArrayOf(maskCode, maskFeather.coerceIn(0f, 1f) * 0.08f, inputWidth.toFloat() / inputHeight.toFloat())
+      )
       program.bindAttributesAndUniforms()
 
       GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -218,10 +282,33 @@ private class AuraGlShaderProgram(
       uniform vec3 uRgbBias;
       uniform vec4 uColorCtrl;   // contrast, saturation, sepia, posterize
       uniform vec4 uFxCtrl;      // solarize, edge, blur, rgbSplit
+      uniform vec3 uBlurShape;   // radial blur, directional angle, tilt-shift band
       uniform vec4 uWarpCtrl;    // pixelSize, wave, ripple, swirl
       uniform vec4 uLensCtrl;    // lensWarp, mirrorMode, grain, scanlines
       uniform vec4 uLightCtrl;   // lightLeak, rainbow, vignette, anamorphic
       uniform vec3 uTintColor;
+      uniform vec4 uToneCtrl; // hue shift degrees, invert mix, duotone mix
+      uniform vec3 uDuotoneLow;
+      uniform vec3 uDuotoneHigh;
+      uniform vec3 uMaskCtrl; // type, feather width, frame aspect ratio
+
+      vec3 hueRotate(vec3 color, float degrees) {
+        float angle = radians(mod(degrees, 360.0));
+        float c = cos(angle);
+        float sn = sin(angle);
+        mat3 m = mat3(
+          0.213 + c * 0.787 - sn * 0.213,
+          0.213 - c * 0.213 + sn * 0.143,
+          0.213 - c * 0.213 - sn * 0.787,
+          0.715 - c * 0.715 - sn * 0.715,
+          0.715 + c * 0.285 + sn * 0.140,
+          0.715 - c * 0.715 + sn * 0.715,
+          0.072 - c * 0.072 + sn * 0.928,
+          0.072 - c * 0.072 - sn * 0.283,
+          0.072 + c * 0.928 + sn * 0.072
+        );
+        return clamp(color * m, 0.0, 1.0);
+      }
 
       float rand(vec2 co) {
         return fract(sin(dot(co.xy, vec2(12.9898, 78.233)) + uTime) * 43758.5453);
@@ -278,16 +365,25 @@ private class AuraGlShaderProgram(
         }
         uv = clamp(uv, vec2(0.001), vec2(0.999));
 
-        // Base + RGB Split + Blur sampling
+        // Base + RGB Split + Gaussian / directional / radial / tilt-shift blur.
         float split = uFxCtrl.w;
         float blur = uFxCtrl.z * 0.008;
+        float tiltDistance = abs(uv.y - 0.5);
+        float tiltBlur = uBlurShape.z > 0.001
+          ? smoothstep(uBlurShape.z, uBlurShape.z + 0.22, tiltDistance) * 0.0035
+          : 0.0;
+        float radialAmount = uBlurShape.x * 0.0035;
+        vec2 blurDirection = vec2(cos(radians(uBlurShape.y)), sin(radians(uBlurShape.y)));
+        vec2 radialDirection = normalize(uv - 0.5 + vec2(0.0001));
+        vec2 directionalOffset = blurDirection * (blur + tiltBlur);
+        vec2 radialOffset = radialDirection * radialAmount;
         vec4 baseColor;
-        if (blur > 0.0008) {
+        if (blur > 0.0008 || tiltBlur > 0.0001 || radialAmount > 0.0001) {
           vec4 acc = texture2D(uTexSampler, uv) * 0.4;
-          acc += texture2D(uTexSampler, clamp(uv + vec2(blur, 0.0), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv - vec2(blur, 0.0), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv + vec2(0.0, blur), 0.0, 1.0)) * 0.15;
-          acc += texture2D(uTexSampler, clamp(uv - vec2(0.0, blur), 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv + directionalOffset + radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv - directionalOffset - radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv + directionalOffset - radialOffset, 0.0, 1.0)) * 0.15;
+          acc += texture2D(uTexSampler, clamp(uv - directionalOffset + radialOffset, 0.0, 1.0)) * 0.15;
           baseColor = acc;
         } else {
           baseColor = texture2D(uTexSampler, uv);
@@ -336,6 +432,20 @@ private class AuraGlShaderProgram(
           rgb = mix(rgb, sep, uColorCtrl.z);
         }
 
+        // Hue shift, invert and duotone were previously catalog-only values:
+        // they are now applied by the same shader in preview and Transformer export.
+        if (abs(uToneCtrl.x) > 0.01) {
+          rgb = hueRotate(rgb, uToneCtrl.x);
+        }
+        if (uToneCtrl.y > 0.001) {
+          rgb = mix(rgb, 1.0 - rgb, clamp(uToneCtrl.y, 0.0, 1.0));
+        }
+        if (uToneCtrl.z > 0.001) {
+          float toneLuma = dot(rgb, vec3(0.299, 0.587, 0.114));
+          vec3 duotone = mix(uDuotoneLow, uDuotoneHigh, toneLuma);
+          rgb = mix(rgb, duotone, clamp(uToneCtrl.z, 0.0, 1.0));
+        }
+
         // Scanlines / CRT
         if (uLensCtrl.w > 0.01) {
           float sl = 0.5 + 0.5 * sin(uv.y * 520.0);
@@ -349,7 +459,7 @@ private class AuraGlShaderProgram(
 
         // Light Leak / Glow
         if (uLightCtrl.x > 0.01) {
-          float leak = smoothstep(0.95, 0.1, length(uv - vec2(0.18 + 0.1 * sin(uTime), 0.22)));
+          float leak = 1.0 - smoothstep(0.1, 0.95, length(uv - vec2(0.18 + 0.1 * sin(uTime), 0.22)));
           rgb += uTintColor * leak * uLightCtrl.x * 0.65;
         }
 
@@ -365,7 +475,24 @@ private class AuraGlShaderProgram(
           rgb *= mix(1.0, vig, uLightCtrl.z);
         }
 
-        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), baseColor.a);
+        float maskAlpha = 1.0;
+        float feather = max(uMaskCtrl.y, 0.0005);
+        if (uMaskCtrl.x > 0.5 && uMaskCtrl.x < 1.5) {
+          float radius = min(uMaskCtrl.z, 1.0) * 0.5;
+          float distanceFromCenter = length((uv - 0.5) * vec2(uMaskCtrl.z, 1.0));
+          maskAlpha = 1.0 - smoothstep(radius - feather, radius + feather, distanceFromCenter);
+        } else if (uMaskCtrl.x > 1.5 && uMaskCtrl.x < 2.5) {
+          float edgeDistance = min(
+            min(uv.x * uMaskCtrl.z, (1.0 - uv.x) * uMaskCtrl.z),
+            min(uv.y, 1.0 - uv.y)
+          );
+          maskAlpha = smoothstep(0.0, feather, edgeDistance);
+        } else if (uMaskCtrl.x > 2.5 && uMaskCtrl.x < 3.5) {
+          maskAlpha = smoothstep(0.15 - feather, 0.15 + feather, uv.y);
+        } else if (uMaskCtrl.x > 3.5) {
+          maskAlpha = 1.0 - smoothstep(0.5 - feather, 0.5 + feather, uv.x);
+        }
+        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), baseColor.a * maskAlpha);
       }
     """
   }

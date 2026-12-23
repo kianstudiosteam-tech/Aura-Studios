@@ -44,23 +44,39 @@ object VideoEngine {
     for (i in mainClips.indices) {
       val clip = mainClips[i]
       val duration = clip.effectiveDurationMs
-      val clipEnd = accumulatedMs + duration
+      if (i > 0) {
+        val previous = mainClips[i - 1]
+        if (previous.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+          previous.transitionType == com.example.core.model.TransitionType.DISSOLVE) {
+          accumulatedMs -= previous.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, duration))
+        }
+      }
+      val clipStartMs = accumulatedMs
+      val clipEnd = clipStartMs + duration
 
-      if (playheadMs in accumulatedMs..clipEnd || (i == mainClips.lastIndex && playheadMs >= clipEnd)) {
-        val rawOffset = (playheadMs - accumulatedMs).coerceAtLeast(0L)
-        val localOffset = if (clip.isFreezeFrame) 0L else (rawOffset * effectiveSpeedAt(clip, rawOffset, duration)).toLong()
+      // Timeline clips occupy half-open intervals so an exact cut point
+      // resolves to the next clip rather than briefly keeping the previous one.
+      if ((playheadMs >= clipStartMs && playheadMs < clipEnd) ||
+        (i == mainClips.lastIndex && playheadMs == clipEnd)) {
+        val rawOffset = (playheadMs - clipStartMs).coerceAtLeast(0L)
+        val localOffset = if (clip.isFreezeFrame) 0L else sourceOffsetAtTimelinePosition(clip, rawOffset, duration)
         val localTime = if (clip.isFreezeFrame) {
           clip.freezeFrameAtMs.coerceIn(0L, clip.sourceDurationMs)
         } else if (clip.isReversed) {
-          (clip.trimEndMs - localOffset).coerceIn(clip.trimStartMs, clip.trimEndMs)
+          (clip.trimEndMs - 1L - localOffset).coerceIn(clip.trimStartMs, (clip.trimEndMs - 1L).coerceAtLeast(clip.trimStartMs))
         } else {
           (clip.trimStartMs + localOffset).coerceIn(clip.trimStartMs, clip.trimEndMs)
         }
 
         val nextClip = mainClips.getOrNull(i + 1)
         val remainingInClip = clipEnd - playheadMs
-        val transitionProgress = if (nextClip != null && remainingInClip <= clip.transitionDurationMs && clip.transitionDurationMs > 0) {
-          1f - (remainingInClip.toFloat() / clip.transitionDurationMs.toFloat())
+        val transitionDurationMs = if (nextClip != null &&
+          (clip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+            clip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+          clip.transitionDurationMs.coerceIn(1L, minOf(duration, nextClip.effectiveDurationMs))
+        } else clip.transitionDurationMs.coerceIn(0L, duration)
+        val transitionProgress = if (nextClip != null && remainingInClip <= transitionDurationMs && transitionDurationMs > 0L) {
+          1f - (remainingInClip.toFloat() / transitionDurationMs.toFloat())
         } else {
           0f
         }
@@ -69,7 +85,7 @@ object VideoEngine {
         return ActiveClipState(
           clip = clip,
           clipIndex = i,
-          clipStartTimelineMs = accumulatedMs,
+          clipStartTimelineMs = clipStartMs,
           localTimeMs = localTime,
           nextClip = nextClip,
           transitionProgress = transitionProgress.coerceIn(0f, 1f),
@@ -83,25 +99,84 @@ object VideoEngine {
       accumulatedMs = clipEnd
     }
 
-    val first = mainClips.first()
-    return ActiveClipState(
-      clip = first,
-      clipIndex = 0,
-      clipStartTimelineMs = 0L,
-      localTimeMs = first.trimStartMs
-    )
+    // Do not wrap the preview back to the first clip after the project ends.
+    // Returning null lets the preview show its empty/end state instead of
+    // unexpectedly displaying the opening frame while the playhead is past EOF.
+    return null
   }
 
-  private fun effectiveSpeedAt(clip: VideoClip, offsetMs: Long, totalMs: Long): Float {
-    val progress = (offsetMs.toFloat() / totalMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-    val curveMultiplier = when (clip.speedCurve) {
-      SpeedCurveType.UNIFORM -> 1.0f
-      SpeedCurveType.HERO_RAMP -> if (progress in 0.35f..0.65f) 0.45f else 1.55f
-      SpeedCurveType.BULLET -> if (progress < 0.2f || progress > 0.8f) 1.8f else 0.35f
-      SpeedCurveType.FLASH_IN -> (2.0f - progress * 1.2f)
-      SpeedCurveType.FLASH_OUT -> (0.8f + progress * 1.4f)
+  /**
+   * Returns the instantaneous source playback rate required to follow the same
+   * normalized speed curve used by resolveActiveClip. The editor's timer remains
+   * authoritative for non-uniform curves, while ExoPlayer follows this rate so
+   * it does not repeatedly seek back to the timeline on every frame.
+   */
+  fun playbackSpeedAtTimelinePosition(clip: VideoClip, timelineOffsetMs: Long): Float {
+    val totalMs = clip.effectiveDurationMs.coerceAtLeast(1L)
+    val p = (timelineOffsetMs.toDouble() / totalMs.toDouble()).coerceIn(0.0, 1.0)
+    val (instantaneous, average) = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> 1.0 to 1.0
+      SpeedCurveType.HERO_RAMP -> (if (p < 0.35) 1.55 else if (p < 0.65) 0.45 else 1.55) to 1.22
+      SpeedCurveType.BULLET -> (if (p < 0.20) 1.80 else if (p < 0.80) 0.35 else 1.80) to 0.93
+      SpeedCurveType.FLASH_IN -> (2.0 - 1.2 * p) to 1.40
+      SpeedCurveType.FLASH_OUT -> (0.8 + 1.4 * p) to 1.50
     }
-    return (clip.speed * curveMultiplier).coerceIn(0.2f, 5.0f)
+    return (clip.speed.toDouble() * instantaneous / average)
+      .toFloat()
+      .coerceIn(0.2f, 5f)
+  }
+
+  /**
+   * Converts timeline time to source-media time by integrating the speed curve.
+   * Multiplying elapsed time by the instantaneous speed is incorrect for ramps:
+   * it makes scrubbing jump to the wrong source frame and causes playback drift.
+   * Curves are normalized by their mean so the final timeline frame still lands
+   * exactly on trimEndMs while preserving the clip's configured overall speed.
+   */
+  private fun sourceOffsetAtTimelinePosition(
+    clip: VideoClip,
+    offsetMs: Long,
+    totalMs: Long
+  ): Long {
+    val safeTotalMs = totalMs.coerceAtLeast(1L)
+    val trimSpanMs = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L)
+    // Avoid floating-point truncation (for example 3999.999...) at the exact
+    // timeline endpoint; the normalized curve must land exactly on trimEndMs.
+    if (offsetMs >= safeTotalMs) return trimSpanMs
+
+    val progress = (offsetMs.toDouble() / safeTotalMs.toDouble()).coerceIn(0.0, 1.0)
+
+    fun integratePiecewise(
+      p: Double,
+      firstEnd: Double,
+      firstSpeed: Double,
+      secondEnd: Double,
+      secondSpeed: Double,
+      finalSpeed: Double
+    ): Double {
+      val first = minOf(p, firstEnd) * firstSpeed
+      val second = (minOf(p, secondEnd) - firstEnd).coerceAtLeast(0.0) * secondSpeed
+      val third = (p - secondEnd).coerceAtLeast(0.0) * finalSpeed
+      return first + second + third
+    }
+
+    val integrated = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> progress
+      SpeedCurveType.HERO_RAMP -> integratePiecewise(progress, 0.35, 1.55, 0.65, 0.45, 1.55)
+      SpeedCurveType.BULLET -> integratePiecewise(progress, 0.20, 1.80, 0.80, 0.35, 1.80)
+      SpeedCurveType.FLASH_IN -> 2.0 * progress - 0.6 * progress * progress
+      SpeedCurveType.FLASH_OUT -> 0.8 * progress + 0.7 * progress * progress
+    }
+    val average = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> 1.0
+      SpeedCurveType.HERO_RAMP -> 1.22
+      SpeedCurveType.BULLET -> 0.93
+      SpeedCurveType.FLASH_IN -> 1.40
+      SpeedCurveType.FLASH_OUT -> 1.50
+    }
+    val sourceOffset = safeTotalMs.toDouble() * clip.speed.coerceIn(0.2f, 5.0f) *
+      (integrated / average)
+    return sourceOffset.toLong().coerceIn(0L, (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L))
   }
 
   private fun interpolateKeyframes(clip: VideoClip, localOffsetMs: Long): Keyframe {
@@ -274,8 +349,10 @@ object VideoEngine {
       val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 10000L
       val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1080
       val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1920
-      val thumb = retriever.getFrameAtTime(duration * 250L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-      ProbedMediaMetadata(duration.coerceAtLeast(500L), width, height, thumb)
+      // Import only lightweight metadata. Decoding a full-resolution frame here is
+      // unnecessary (the picker never uses this thumbnail) and can exhaust memory or
+      // crash native codec code on high-resolution/device-specific videos.
+      ProbedMediaMetadata(duration.coerceAtLeast(500L), width, height, null)
     } catch (_: Exception) {
       ProbedMediaMetadata(durationMs = 10000L, width = 1080, height = 1920, thumbnail = null)
     } finally {

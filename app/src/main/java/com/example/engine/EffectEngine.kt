@@ -3,7 +3,10 @@ package com.example.engine
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.media3.common.Effect
 import androidx.media3.common.util.UnstableApi
+import android.graphics.Canvas
+import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlayEffect
 import com.example.core.effects.EffectCatalog
 import com.example.core.effects.EffectDefinition
 import com.example.core.effects.EffectKeyframe
@@ -333,6 +336,16 @@ object EffectEngine {
     )
   }
 
+  fun transitionProgressAtTime(clip: VideoClip, localTimeMs: Long): Float {
+    val durationMs = clip.effectiveDurationMs.coerceAtLeast(1L)
+    val transitionMs = clip.transitionDurationMs.coerceIn(1L, durationMs)
+    val transitionStartMs = durationMs - transitionMs
+    return ((localTimeMs - transitionStartMs).toFloat() / transitionMs.toFloat()).coerceIn(0f, 1f)
+  }
+
+  fun shouldBuildAuraGlEffect(clip: VideoClip, stack: List<VideoEffectItem>): Boolean =
+    stack.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE
+
   @androidx.annotation.OptIn(UnstableApi::class)
   fun buildMedia3EffectsForClip(
     clip: VideoClip,
@@ -346,7 +359,7 @@ object EffectEngine {
       if (extraPreviewEffect != null && extraPreviewEffect.enabled) add(extraPreviewEffect)
     }
 
-    if (stack.isNotEmpty()) {
+    if (shouldBuildAuraGlEffect(clip, stack)) {
       // Dynamic time-driven MatrixTransformation for Motion, Camera & Keyframe scale/pan/rotation
       val hasMotion = stack.any {
         val def = EffectCatalog.resolveForItem(it)
@@ -366,8 +379,83 @@ object EffectEngine {
         )
       }
 
-      // Unified GPU OpenGL ES 2.0 Shader covering color transforms, UV lens warps, RGB split, blur, edge, pixelation & procedural overlays
-      effects.add(AuraGlEffect(clipEffects = stack, clipDurationMs = clip.effectiveDurationMs))
+      // GPU shader applies pixel-level transforms consistently in preview and export.
+      effects.add(AuraGlEffect(clipEffects = stack, clipDurationMs = clip.effectiveDurationMs, maskType = clip.maskType, maskFeather = clip.maskFeather))
+
+      // Canvas-based procedural overlays must also be part of the Transformer pipeline.
+      // They were previously drawn only as a Compose preview layer, so many effects
+      // disappeared from the rendered MP4 even though they looked active in preview.
+      val exportOverlay = object : CanvasOverlay(true) {
+        override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+          EffectCanvasRenderer.drawEffectsToNativeCanvas(
+            canvas = canvas,
+            w = canvas.width,
+            h = canvas.height,
+            clip = clip,
+            localTimeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
+          )
+        }
+      }
+      effects.add(OverlayEffect(listOf(exportOverlay)))
+    }
+
+    val transitionType = clip.transitionType
+    if (transitionType != com.example.core.model.TransitionType.NONE &&
+      transitionType != com.example.core.model.TransitionType.CROSSFADE &&
+      transitionType != com.example.core.model.TransitionType.DISSOLVE
+    ) {
+      if (transitionType == com.example.core.model.TransitionType.ZOOM_IN ||
+        transitionType == com.example.core.model.TransitionType.SLIDE_LEFT ||
+        transitionType == com.example.core.model.TransitionType.GLITCH_CUT
+      ) {
+        effects.add(
+          MatrixTransformation { presentationTimeUs ->
+            val progress = transitionProgressAtTime(clip, presentationTimeUs / 1000L)
+            android.graphics.Matrix().apply {
+              when (transitionType) {
+                com.example.core.model.TransitionType.ZOOM_IN -> {
+                  val scale = 1f + 0.28f * progress
+                  postScale(scale, scale)
+                }
+                com.example.core.model.TransitionType.SLIDE_LEFT -> postTranslate(-2f * progress, 0f)
+                com.example.core.model.TransitionType.GLITCH_CUT -> {
+                  val time = presentationTimeUs / 100000f
+                  postTranslate(
+                    sin(time * 17f) * 0.018f * progress,
+                    cos(time * 23f) * 0.012f * progress
+                  )
+                }
+                else -> Unit
+              }
+            }
+          }
+        )
+      }
+      if (transitionType == com.example.core.model.TransitionType.FLASH_WHITE ||
+        transitionType == com.example.core.model.TransitionType.WIPE_RIGHT
+      ) {
+        val transitionOverlay = object : CanvasOverlay(true) {
+          override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+            val progress = transitionProgressAtTime(clip, presentationTimeUs / 1000L)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            when (transitionType) {
+              com.example.core.model.TransitionType.FLASH_WHITE -> {
+                val pulse = sin(progress * PI).toFloat().coerceIn(0f, 1f)
+                paint.color = android.graphics.Color.WHITE
+                paint.alpha = (pulse * 235f).toInt()
+                canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), paint)
+              }
+              com.example.core.model.TransitionType.WIPE_RIGHT -> {
+                val visibleWidth = canvas.width * (1f - progress)
+                paint.color = android.graphics.Color.BLACK
+                canvas.drawRect(visibleWidth, 0f, canvas.width.toFloat(), canvas.height.toFloat(), paint)
+              }
+              else -> Unit
+            }
+          }
+        }
+        effects.add(OverlayEffect(listOf(transitionOverlay)))
+      }
     }
 
     return effects

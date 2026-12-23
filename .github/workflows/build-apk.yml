@@ -3,9 +3,6 @@ name: Build Aura Studio APK
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   build:
     name: Build Android APK

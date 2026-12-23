@@ -159,6 +159,11 @@ fun EditorScreen(
       }
     } else {
       val proj = project!!
+      val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
+      val usePlayerClock = mainClips.isNotEmpty() && mainClips.all {
+        !it.uri.startsWith("sample://") && !it.isFreezeFrame &&
+          (it.isReversed || it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM)
+      }
 
       Column(modifier = Modifier.fillMaxSize()) {
         // 1. Studio Top Bar
@@ -280,6 +285,9 @@ fun EditorScreen(
             onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
             previewEffect = previewingEffectItem,
             hardwareAcceleration = studioSettings.hardwareAcceleration,
+            usePlayerClock = usePlayerClock,
+            onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
+            isPlaybackActive = !isFullscreenPreview,
             modifier = Modifier.fillMaxSize()
           )
         }
@@ -311,7 +319,9 @@ fun EditorScreen(
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(AccentCyan)
-                .clickable { viewModel.togglePlayPause() }
+                .clickable {
+                  viewModel.togglePlayPause(useExternalClock = usePlayerClock)
+                }
                 .testTag("playback_play_pause_btn"),
               contentAlignment = Alignment.Center
             ) {
@@ -528,6 +538,9 @@ fun EditorScreen(
               onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
               previewEffect = previewingEffectItem,
               hardwareAcceleration = studioSettings.hardwareAcceleration,
+              usePlayerClock = usePlayerClock,
+              onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
+              isPlaybackActive = true,
               modifier = Modifier.fillMaxSize()
             )
           }

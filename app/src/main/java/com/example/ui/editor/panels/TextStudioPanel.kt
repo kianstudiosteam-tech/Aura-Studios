@@ -75,7 +75,7 @@ fun TextStudioPanel(
       StudioSecondaryButton(
         text = "+ New Text",
         accentColor = AccentCyan,
-        onClick = { onAddTextLayer("STUDIO TITLE") },
+        onClick = { onAddTextLayer("Your text") },
         testTag = "add_text_layer_btn"
       )
     }
@@ -87,6 +87,7 @@ fun TextStudioPanel(
     }
 
     var layer by remember(selectedTextLayer.id, selectedTextLayer) { mutableStateOf(selectedTextLayer) }
+    var showAdvanced by remember(selectedTextLayer.id) { mutableStateOf(false) }
     fun commit(next: TextLayer) {
       layer = next
       onUpdateLayer(next)
@@ -110,6 +111,25 @@ fun TextStudioPanel(
       )
     )
 
+    Spacer(modifier = Modifier.height(8.dp))
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .clickable { showAdvanced = !showAdvanced },
+      color = StudioSurfaceElevated,
+      border = BorderStroke(1.dp, StudioCardBorder),
+      shape = RoundedCornerShape(10.dp)
+    ) {
+      Text(
+        if (showAdvanced) "Hide advanced settings" else "More text settings",
+        color = AccentCyan,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(12.dp)
+      )
+    }
+
+    if (showAdvanced) {
     Spacer(modifier = Modifier.height(10.dp))
     Text("FONT FAMILY", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     Spacer(modifier = Modifier.height(6.dp))
@@ -245,6 +265,7 @@ fun TextStudioPanel(
           Text(anim.displayName, style = MaterialTheme.typography.labelSmall, color = if (selected) AccentCyan else TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
         }
       }
+    }
     }
   }
 }

@@ -123,7 +123,7 @@ enum class EffectWarpMode {
 }
 
 enum class EffectImplStatus(val label: String) {
-  VERIFIED("Preview + GL Export Verified")
+  SUPPORTED("Preview + Export Supported")
 }
 
 data class EffectRenderSpec(
@@ -169,7 +169,7 @@ data class EffectDefinition(
   val defaultIntensity: Float = 0.72f,
   val defaultDurationMs: Long = 0L, // 0 = full clip duration
   val legacyType: VideoEffectType? = null,
-  val status: EffectImplStatus = EffectImplStatus.VERIFIED
+  val status: EffectImplStatus = EffectImplStatus.SUPPORTED
 )
 
 data class EffectKeyframe(

@@ -16,7 +16,7 @@ import org.junit.Test
 class EffectEngineTest {
 
   @Test
-  fun catalogContainsExactly260DistinctVerifiedEffectsAcross10Categories() {
+  fun catalogContainsExactly260DistinctSupportedEffectsAcross10Categories() {
     val all = EffectCatalog.allEffects
     assertEquals(260, all.size)
 
@@ -32,7 +32,7 @@ class EffectEngineTest {
       assertEquals("Category ${cat.displayName} count mismatch", cat.targetCount, inCat.size)
     }
 
-    assertTrue(all.all { it.status == EffectImplStatus.VERIFIED })
+    assertTrue(all.all { it.status == EffectImplStatus.SUPPORTED })
     assertTrue(all.all { EffectParam.INTENSITY in it.supportedParams })
     assertTrue(EffectCatalog.trendingEffects.isNotEmpty())
   }
@@ -71,6 +71,37 @@ class EffectEngineTest {
 
     val disabled = EffectEngine.resolveEffectAtTime(item.copy(enabled = false), 1000L)
     assertFalse(disabled.isActiveAtTime)
+  }
+
+  @Test
+  fun maskOnlyClipsRequestTheSharedGpuShaderWithoutBuildingAndroidGlObjects() {
+    val maskedClip = VideoClip(
+      uri = "content://masked-video",
+      title = "Masked",
+      maskType = com.example.core.model.MaskType.CIRCLE,
+      maskFeather = 0.25f
+    )
+    val plainClip = maskedClip.copy(maskType = com.example.core.model.MaskType.NONE)
+
+    assertTrue(EffectEngine.shouldBuildAuraGlEffect(maskedClip, emptyList()))
+    assertFalse(EffectEngine.shouldBuildAuraGlEffect(plainClip, emptyList()))
+    assertTrue(EffectEngine.shouldBuildAuraGlEffect(plainClip, listOf(EffectCatalog.createItem(EffectCatalog.allEffects.first()))))
+  }
+
+  @Test
+  fun transitionProgressUsesTheConfiguredEndWindow() {
+    val clip = VideoClip(
+      uri = "sample://transition",
+      title = "Transition",
+      sourceDurationMs = 5000L,
+      trimEndMs = 5000L,
+      transitionDurationMs = 1000L,
+      transitionType = com.example.core.model.TransitionType.SLIDE_LEFT
+    )
+
+    assertEquals(0f, EffectEngine.transitionProgressAtTime(clip, 3999L), 0.001f)
+    assertEquals(0.5f, EffectEngine.transitionProgressAtTime(clip, 4500L), 0.001f)
+    assertEquals(1f, EffectEngine.transitionProgressAtTime(clip, 5000L), 0.001f)
   }
 
   @Test
