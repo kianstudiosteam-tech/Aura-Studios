@@ -55,7 +55,7 @@ object VideoEngine {
         val localTime = if (clip.isFreezeFrame) {
           clip.freezeFrameAtMs.coerceIn(0L, clip.sourceDurationMs)
         } else if (clip.isReversed) {
-          (clip.trimEndMs - localOffset).coerceIn(clip.trimStartMs, clip.trimEndMs)
+          (clip.trimEndMs - 1L - localOffset).coerceIn(clip.trimStartMs, (clip.trimEndMs - 1L).coerceAtLeast(clip.trimStartMs))
         } else {
           (clip.trimStartMs + localOffset).coerceIn(clip.trimStartMs, clip.trimEndMs)
         }
