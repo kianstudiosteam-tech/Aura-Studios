@@ -388,7 +388,17 @@ data class Project(
 
   val totalDurationMs: Long
     get() {
-      val mainVideoDuration = videoClips.filter { it.trackIndex == 0 }.sumOf { it.effectiveDurationMs }
+      val mainClips = videoClips.filter { it.trackIndex == 0 }
+      var mainVideoDuration = 0L
+      mainClips.forEachIndexed { index, clip ->
+        if (index > 0) {
+          val previous = mainClips[index - 1]
+          if (previous.transitionType == TransitionType.CROSSFADE || previous.transitionType == TransitionType.DISSOLVE) {
+            mainVideoDuration -= previous.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, clip.effectiveDurationMs))
+          }
+        }
+        mainVideoDuration += clip.effectiveDurationMs
+      }
       val overlayVideoMax = videoClips.filter { it.trackIndex > 0 }.maxOfOrNull { it.timelineStartMs + it.effectiveDurationMs } ?: 0L
       val audioMax = audioClips.maxOfOrNull { it.timelineStartMs + it.effectiveDurationMs } ?: 0L
       val textMax = textLayers.maxOfOrNull { it.timelineStartMs + it.durationMs } ?: 0L
