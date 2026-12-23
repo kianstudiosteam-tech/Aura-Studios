@@ -139,6 +139,49 @@ class VideoEngineTest {
 
 
   @Test
+  fun playbackSpeedMatchesTheIntegratedSpeedCurveAtEachSegment() {
+    val clip = VideoClip(
+      id = "speed-rate",
+      uri = "uri",
+      title = "Speed rate",
+      sourceDurationMs = 4000L,
+      trimStartMs = 0L,
+      trimEndMs = 4000L
+    )
+
+    assertEquals(
+      1.55f / 1.22f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.HERO_RAMP), 400L),
+      0.001f
+    )
+    assertEquals(
+      0.45f / 1.22f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.HERO_RAMP), 2000L),
+      0.001f
+    )
+    assertEquals(
+      1.80f / 0.93f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.BULLET), 400L),
+      0.001f
+    )
+    assertEquals(
+      0.35f / 0.93f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.BULLET), 2000L),
+      0.001f
+    )
+    assertEquals(
+      1f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.FLASH_IN), 2000L),
+      0.001f
+    )
+    assertEquals(
+      1f,
+      VideoEngine.playbackSpeedAtTimelinePosition(clip.copy(speedCurve = SpeedCurveType.FLASH_OUT), 2000L),
+      0.001f
+    )
+  }
+
+  @Test
   fun bulletCurveSlowsInMiddleAndReturnsSymmetrically() {
     val clip = VideoClip(
       id = "bullet",
