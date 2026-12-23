@@ -188,7 +188,38 @@ class VideoEngineTest {
     assertEquals(0f, VideoEngine.resolveActiveClip(listOf(first, second), 2500L)!!.transitionProgress, 0.001f)
     assertEquals(0.5f, VideoEngine.resolveActiveClip(listOf(first, second), 3500L)!!.transitionProgress, 0.001f)
     assertEquals(0.999f, VideoEngine.resolveActiveClip(listOf(first, second), 3999L)!!.transitionProgress, 0.002f)
-    assertEquals(0f, VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!.transitionProgress, 0.001f)
+    val afterCut = VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!
+    assertEquals(0f, afterCut.transitionProgress, 0.001f)
+    assertEquals("transition-b", afterCut.clip.id)
+    assertEquals(1000L, afterCut.localTimeMs)
+    assertEquals(3000L, afterCut.clipStartTimelineMs)
+  }
+
+  @Test
+  fun crossfadeTimelineStartsNextClipBeforeOutgoingClipEnds() {
+    val first = VideoClip(
+      id = "fade-out",
+      uri = "a",
+      title = "A",
+      sourceDurationMs = 4000L,
+      trimEndMs = 4000L,
+      transitionType = com.example.core.model.TransitionType.CROSSFADE,
+      transitionDurationMs = 800L
+    )
+    val second = VideoClip(
+      id = "fade-in",
+      uri = "b",
+      title = "B",
+      sourceDurationMs = 3000L,
+      trimEndMs = 3000L
+    )
+    val duringTransition = VideoEngine.resolveActiveClip(listOf(first, second), 3500L)!!
+    assertEquals("fade-out", duringTransition.clip.id)
+    assertEquals(0.375f, duringTransition.transitionProgress, 0.001f)
+    val afterCut = VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!
+    assertEquals("fade-in", afterCut.clip.id)
+    assertEquals(800L, afterCut.localTimeMs)
+    assertEquals(6200L, Project(name = "transition duration", videoClips = listOf(first, second)).totalDurationMs)
   }
 
   @Test
