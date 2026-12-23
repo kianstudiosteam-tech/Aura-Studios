@@ -124,6 +124,47 @@ class VideoEngineTest {
   }
 
   @Test
+  fun reversePlaybackRespectsTrimRangeAndMovesBackwardAcrossTimeline() {
+    val clip = VideoClip(
+      id = "reverse-trim",
+      uri = "uri",
+      title = "Reverse trim",
+      sourceDurationMs = 9000L,
+      trimStartMs = 2000L,
+      trimEndMs = 7000L,
+      speed = 1f,
+      isReversed = true
+    )
+
+    val start = VideoEngine.resolveActiveClip(listOf(clip), 0L)!!
+    val middle = VideoEngine.resolveActiveClip(listOf(clip), 2500L)!!
+    val end = VideoEngine.resolveActiveClip(listOf(clip), clip.effectiveDurationMs)!!
+
+    assertEquals(6999L, start.localTimeMs)
+    assertEquals(4499L, middle.localTimeMs)
+    assertEquals(2000L, end.localTimeMs)
+  }
+
+  @Test
+  fun freezeFrameKeepsTheSelectedSourceTimestampForTheWholeClip() {
+    val clip = VideoClip(
+      id = "freeze-timestamp",
+      uri = "uri",
+      title = "Freeze",
+      sourceDurationMs = 9000L,
+      trimStartMs = 1000L,
+      trimEndMs = 8000L,
+      isFreezeFrame = true,
+      freezeFrameAtMs = 4321L
+    )
+
+    listOf(0L, 500L, 1500L, 2999L, 3000L).forEach { position ->
+      val state = VideoEngine.resolveActiveClip(listOf(clip), position)
+      assertEquals(4321L, state?.localTimeMs)
+    }
+  }
+
+  @Test
   fun testKeyframeInterpolationAndSpeedCurve() {
     val clip = VideoClip(
       id = "c1",

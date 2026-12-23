@@ -1,6 +1,7 @@
 package com.example.ui.editor.components
 
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -245,7 +246,7 @@ fun VideoPreviewPlayer(
         Log.e("AuraPreview", "Unable to apply video effects; preview is running without GPU effects.", error)
       }
       exoPlayer.prepare()
-      if (isPlaying && isPlaybackActive) exoPlayer.play() else exoPlayer.pause()
+      if (isPlaying && isPlaybackActive && !activeClip.isReversed && !activeClip.isFreezeFrame) exoPlayer.play() else exoPlayer.pause()
     } else {
       try {
         exoPlayer.setVideoEffects(emptyList())
@@ -262,7 +263,8 @@ fun VideoPreviewPlayer(
     }
     val trackGain = if (videoTrack?.isMuted == true) 0f
       else (videoTrack?.volume ?: 1f).coerceIn(0f, 1f)
-    exoPlayer.volume = if (isRealDeviceMedia && isPlaybackActive) {
+    exoPlayer.volume = if (isRealDeviceMedia && isPlaybackActive &&
+      activeClip?.isReversed != true && activeClip?.isFreezeFrame != true) {
       (activeClip?.volume ?: 0f).coerceIn(0f, 1f) * trackGain
     } else {
       0f
@@ -283,12 +285,14 @@ fun VideoPreviewPlayer(
       val timelineOffsetMs = (playheadMs - clipStartTimelineMs)
         .coerceIn(0L, activeClip.effectiveDurationMs)
       val targetSpeed = VideoEngine.playbackSpeedAtTimelinePosition(activeClip, timelineOffsetMs)
-      if (abs(exoPlayer.playbackParameters.speed - targetSpeed) > 0.02f) {
+      if (!activeClip.isReversed && !activeClip.isFreezeFrame &&
+        abs(exoPlayer.playbackParameters.speed - targetSpeed) > 0.02f) {
         exoPlayer.setPlaybackSpeed(targetSpeed)
       }
-      // Freeze-frame clips keep their selected source frame while the timeline
-      // clock continues; sending them through normal playback would unfreeze them.
-      if (isPlaying && !activeClip.isFreezeFrame) exoPlayer.play() else exoPlayer.pause()
+      // ExoPlayer has no reverse playback mode. Reverse clips are driven by
+      // timestamped seeks in the player-clock loop below; freeze frames stay paused.
+      if (isPlaying && !activeClip.isFreezeFrame && !activeClip.isReversed) exoPlayer.play()
+      else exoPlayer.pause()
     } else {
       exoPlayer.pause()
     }
@@ -316,31 +320,68 @@ fun VideoPreviewPlayer(
     activeClip?.trimStartMs,
     activeClip?.trimEndMs,
     activeClip?.speed,
+    activeClip?.isReversed,
+    activeClip?.isFreezeFrame,
     clipStartTimelineMs
   ) {
     if (isPlaying && isPlaybackActive && usePlayerClock && isRealDeviceMedia && activeClip != null) {
-      while (true) {
-        if (exoPlayer.playbackState == Player.STATE_ENDED) {
-          playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
-          break
+      if (activeClip.isReversed) {
+        // Media3 has no negative playback speed. Seek through source timestamps
+        // while advancing the timeline from a monotonic clock; never play audio
+        // from a clip whose picture is moving backwards.
+        var timelinePositionMs = latestPlayheadMs.value.coerceIn(
+          clipStartTimelineMs,
+          clipStartTimelineMs + activeClip.effectiveDurationMs
+        )
+        var lastTickMs = SystemClock.elapsedRealtime()
+        var lastSeekMs = 0L
+        while (timelinePositionMs < clipStartTimelineMs + activeClip.effectiveDurationMs) {
+          val nowMs = SystemClock.elapsedRealtime()
+          val externallyRequestedPosition = latestPlayheadMs.value
+          if (kotlin.math.abs(externallyRequestedPosition - timelinePositionMs) > 250L) {
+            timelinePositionMs = externallyRequestedPosition.coerceIn(
+              clipStartTimelineMs,
+              clipStartTimelineMs + activeClip.effectiveDurationMs
+            )
+            lastTickMs = nowMs
+          }
+          val elapsedMs = (nowMs - lastTickMs).coerceAtLeast(1L)
+          lastTickMs = nowMs
+          timelinePositionMs = (timelinePositionMs + elapsedMs)
+            .coerceAtMost(clipStartTimelineMs + activeClip.effectiveDurationMs)
+          val targetSourceMs = VideoEngine.resolveActiveClip(project.videoClips, timelinePositionMs)
+            ?.takeIf { it.clip.id == activeClip.id }?.localTimeMs ?: activeClip.trimStartMs
+          if (nowMs - lastSeekMs >= 80L && exoPlayer.playbackState == Player.STATE_READY) {
+            if (kotlin.math.abs(exoPlayer.currentPosition - targetSourceMs) > 35L) {
+              exoPlayer.seekTo(targetSourceMs)
+            }
+            lastSeekMs = nowMs
+          }
+          playbackPositionCallback.value(timelinePositionMs)
+          kotlinx.coroutines.delay(33L)
         }
-        if (exoPlayer.isPlaying) {
-          val sourcePositionMs = exoPlayer.currentPosition
-          // ExoPlayer is intentionally given the full source item so seeks can
-          // use absolute source timestamps. Stop at this clip's trim boundary;
-          // otherwise playback leaks into the untrimmed tail before the next
-          // timeline clip is activated.
-          if (!activeClip.isReversed && sourcePositionMs >= activeClip.trimEndMs) {
-            exoPlayer.pause()
+        exoPlayer.pause()
+        playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
+      } else {
+        while (true) {
+          if (exoPlayer.playbackState == Player.STATE_ENDED) {
             playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
             break
           }
-          val sourceOffsetMs = (sourcePositionMs - activeClip.trimStartMs)
-            .coerceIn(0L, (activeClip.trimEndMs - activeClip.trimStartMs).coerceAtLeast(0L))
-          val timelineOffsetMs = (sourceOffsetMs / activeClip.speed.coerceIn(0.2f, 5f)).toLong()
-          playbackPositionCallback.value(clipStartTimelineMs + timelineOffsetMs)
+          if (exoPlayer.isPlaying) {
+            val sourcePositionMs = exoPlayer.currentPosition
+            if (sourcePositionMs >= activeClip.trimEndMs) {
+              exoPlayer.pause()
+              playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
+              break
+            }
+            val sourceOffsetMs = (sourcePositionMs - activeClip.trimStartMs)
+              .coerceIn(0L, (activeClip.trimEndMs - activeClip.trimStartMs).coerceAtLeast(0L))
+            val timelineOffsetMs = (sourceOffsetMs / activeClip.speed.coerceIn(0.2f, 5f)).toLong()
+            playbackPositionCallback.value(clipStartTimelineMs + timelineOffsetMs)
+          }
+          kotlinx.coroutines.delay(33L)
         }
-        kotlinx.coroutines.delay(33L)
       }
     }
   }
