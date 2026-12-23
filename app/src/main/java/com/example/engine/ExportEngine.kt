@@ -179,7 +179,7 @@ object ExportEngine {
     val unsupportedClipEdits = mainVideoClips.any { clip ->
       !isClipExportSupported(clip) ||
         clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
-        clip.keyframes.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE ||
+        clip.keyframes.isNotEmpty() ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
         clip.cropRight != 1f || clip.cropBottom != 1f ||
         clip.transitionType != com.example.core.model.TransitionType.NONE

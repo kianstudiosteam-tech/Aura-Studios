@@ -349,7 +349,7 @@ object EffectEngine {
       if (extraPreviewEffect != null && extraPreviewEffect.enabled) add(extraPreviewEffect)
     }
 
-    if (stack.isNotEmpty()) {
+    if (stack.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE) {
       // Dynamic time-driven MatrixTransformation for Motion, Camera & Keyframe scale/pan/rotation
       val hasMotion = stack.any {
         val def = EffectCatalog.resolveForItem(it)
@@ -370,7 +370,7 @@ object EffectEngine {
       }
 
       // GPU shader applies pixel-level transforms consistently in preview and export.
-      effects.add(AuraGlEffect(clipEffects = stack, clipDurationMs = clip.effectiveDurationMs))
+      effects.add(AuraGlEffect(clipEffects = stack, clipDurationMs = clip.effectiveDurationMs, maskType = clip.maskType, maskFeather = clip.maskFeather))
 
       // Canvas-based procedural overlays must also be part of the Transformer pipeline.
       // They were previously drawn only as a Compose preview layer, so many effects

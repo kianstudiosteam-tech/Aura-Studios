@@ -74,6 +74,19 @@ class EffectEngineTest {
   }
 
   @Test
+  fun maskOnlyClipsReceiveTheSharedPreviewAndExportShader() {
+    val clip = VideoClip(
+      uri = "content://masked-video",
+      title = "Masked",
+      maskType = com.example.core.model.MaskType.CIRCLE,
+      maskFeather = 0.25f
+    )
+
+    val effects = EffectEngine.buildMedia3EffectsForClip(clip)
+    assertTrue(effects.any { it is AuraGlEffect })
+  }
+
+  @Test
   fun aggregateColorMatrixAndCameraMotionRespondToStackedEffects() {
     val cinematic = EffectCatalog.forCategory(EffectCategoryV3.CINEMATIC).first()
     val shake = EffectCatalog.forCategory(EffectCategoryV3.MOTION_CAMERA).first()

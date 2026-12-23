@@ -13,6 +13,7 @@ import com.example.core.effects.EffectCatalog
 import com.example.core.effects.EffectOverlayMode
 import com.example.core.effects.EffectWarpMode
 import com.example.core.model.VideoEffectItem
+import com.example.core.model.MaskType
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 fragment shader effect compatible with both
@@ -21,15 +22,17 @@ import com.example.core.model.VideoEffectItem
 @UnstableApi
 class AuraGlEffect(
   private val clipEffects: List<VideoEffectItem>,
-  private val clipDurationMs: Long
+  private val clipDurationMs: Long,
+  private val maskType: MaskType = MaskType.NONE,
+  private val maskFeather: Float = 0.1f
 ) : GlEffect {
 
   override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram {
-    return AuraGlShaderProgram(clipEffects, clipDurationMs, useHdr)
+    return AuraGlShaderProgram(clipEffects, clipDurationMs, maskType, maskFeather, useHdr)
   }
 
   override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
-    return clipEffects.none { it.enabled && it.intensity > 0.01f && it.opacity > 0.01f }
+    return maskType == MaskType.NONE && clipEffects.none { it.enabled && it.intensity > 0.01f && it.opacity > 0.01f }
   }
 }
 
@@ -37,6 +40,8 @@ class AuraGlEffect(
 private class AuraGlShaderProgram(
   private val clipEffects: List<VideoEffectItem>,
   private val clipDurationMs: Long,
+  private val maskType: MaskType,
+  private val maskFeather: Float,
   useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, 1) {
 
@@ -223,6 +228,17 @@ private class AuraGlShaderProgram(
       program.setFloatsUniform("uDuotoneLow", floatArrayOf(duotoneLowR, duotoneLowG, duotoneLowB))
       program.setFloatsUniform("uDuotoneHigh", floatArrayOf(duotoneHighR, duotoneHighG, duotoneHighB))
       program.setFloatsUniform("uTintColor", floatArrayOf(tintR, tintG, tintB))
+      val maskCode = when (maskType) {
+        MaskType.NONE -> 0f
+        MaskType.CIRCLE -> 1f
+        MaskType.RECTANGLE -> 2f
+        MaskType.LINEAR_TOP -> 3f
+        MaskType.SPLIT_VERTICAL -> 4f
+      }
+      program.setFloatsUniform(
+        "uMaskCtrl",
+        floatArrayOf(maskCode, maskFeather.coerceIn(0f, 1f) * 0.08f, inputWidth.toFloat() / inputHeight.toFloat())
+      )
       program.bindAttributesAndUniforms()
 
       GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -274,6 +290,7 @@ private class AuraGlShaderProgram(
       uniform vec4 uToneCtrl; // hue shift degrees, invert mix, duotone mix
       uniform vec3 uDuotoneLow;
       uniform vec3 uDuotoneHigh;
+      uniform vec3 uMaskCtrl; // type, feather width, frame aspect ratio
 
       vec3 hueRotate(vec3 color, float degrees) {
         float angle = radians(mod(degrees, 360.0));
@@ -458,7 +475,24 @@ private class AuraGlShaderProgram(
           rgb *= mix(1.0, vig, uLightCtrl.z);
         }
 
-        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), baseColor.a);
+        float maskAlpha = 1.0;
+        float feather = max(uMaskCtrl.y, 0.0005);
+        if (uMaskCtrl.x > 0.5 && uMaskCtrl.x < 1.5) {
+          float radius = min(uMaskCtrl.z, 1.0) * 0.5;
+          float distanceFromCenter = length((uv - 0.5) * vec2(uMaskCtrl.z, 1.0));
+          maskAlpha = 1.0 - smoothstep(radius - feather, radius + feather, distanceFromCenter);
+        } else if (uMaskCtrl.x > 1.5 && uMaskCtrl.x < 2.5) {
+          float edgeDistance = min(
+            min(uv.x * uMaskCtrl.z, (1.0 - uv.x) * uMaskCtrl.z),
+            min(uv.y, 1.0 - uv.y)
+          );
+          maskAlpha = smoothstep(0.0, feather, edgeDistance);
+        } else if (uMaskCtrl.x > 2.5 && uMaskCtrl.x < 3.5) {
+          maskAlpha = smoothstep(0.15 - feather, 0.15 + feather, uv.y);
+        } else if (uMaskCtrl.x > 3.5) {
+          maskAlpha = 1.0 - smoothstep(0.5 - feather, 0.5 + feather, uv.x);
+        }
+        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), baseColor.a * maskAlpha);
       }
     """
   }

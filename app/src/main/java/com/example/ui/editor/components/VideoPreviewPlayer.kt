@@ -501,7 +501,7 @@ fun VideoPreviewPlayer(
         Box(
           modifier = Modifier
             .fillMaxSize()
-            .clip(maskShape)
+            .clip(if (isRealDeviceMedia) RectangleShape else maskShape)
             .clip(transitionShape)
             .graphicsLayer {
               val transitionOffsetX = when (transitionType) {
