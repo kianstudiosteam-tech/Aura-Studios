@@ -66,6 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import kotlin.math.ceil
 
 data class ExportSettings(
   val resolutionLabel: String = "1080p FHD",
@@ -134,8 +135,7 @@ object ExportEngine {
    * mapping pipeline. Freeze frames use a timed still-image input instead.
    */
   fun isUniformSpeedExportSupported(clip: VideoClip): Boolean =
-    !clip.isReversed &&
-      !clip.isFreezeFrame &&
+    !clip.isFreezeFrame &&
       clip.speed.isFinite() &&
       clip.speed in 0.2f..5f &&
       clip.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
@@ -167,6 +167,20 @@ object ExportEngine {
         first.timelineStartMs + first.effectiveDurationMs <= second.timelineStartMs
       }
     }
+  }
+
+  fun calculateMainClipTimelineStarts(clips: List<VideoClip>): Map<String, Long> {
+    val starts = linkedMapOf<String, Long>()
+    var cursor = 0L
+    clips.forEachIndexed { index, clip ->
+      if (index > 0 && (clip.transitionType == com.example.core.model.TransitionType.CROSSFADE || clip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+        val previous = clips[index - 1]
+        cursor -= clip.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, clip.effectiveDurationMs))
+      }
+      starts[clip.id] = cursor
+      cursor += clip.effectiveDurationMs
+    }
+    return starts
   }
 
   fun estimateFileSizeMb(durationSeconds: Float, bitrateMbps: Float, audioKbps: Int = 320): Float {
@@ -215,7 +229,8 @@ object ExportEngine {
         put(overlay.id, overlay.positionX.coerceIn(0f, 1f) to overlay.positionY.coerceIn(0f, 1f))
       }
     }
-    val mainVideoDurationMs = mainVideoClips.sumOf { it.effectiveDurationMs }
+    val mainTimelineStarts = calculateMainClipTimelineStarts(mainVideoClips)
+    val mainVideoDurationMs = mainVideoClips.lastOrNull()?.let { (mainTimelineStarts[it.id] ?: 0L) + it.effectiveDurationMs } ?: 0L
     val hasOnlyRealFiles = mainVideoClips.isNotEmpty() &&
       (project.videoClips.map { it.uri } + pipOverlayItems.map { it.symbolOrUri })
         .all { !it.startsWith("sample://") }
@@ -240,9 +255,7 @@ object ExportEngine {
         clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
         clip.keyframes.isNotEmpty() ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
-        clip.cropRight != 1f || clip.cropBottom != 1f ||
-        clip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
-        clip.transitionType == com.example.core.model.TransitionType.DISSOLVE
+        clip.cropRight != 1f || clip.cropBottom != 1f
     }
     val unsupportedAudioEdits = project.audioClips.any { audioClip ->
       audioClip.eqBassDb != 0f || audioClip.eqMidDb != 0f ||
@@ -304,6 +317,22 @@ object ExportEngine {
       return@callbackFlow
     }
 
+    // Reverse clips become a timed sequence of still frames in reverse source order.
+    // Reverse audio is intentionally muted; audio reversal is not part of this pipeline.
+    val reverseFrameFiles = try {
+      withContext(Dispatchers.IO) {
+        mainVideoClips.filter { it.isReversed }.associate { clip ->
+          clip.id to extractReverseFrames(context, clip, outputDir, settings.fps)
+        }
+      }
+    } catch (error: Exception) {
+      freezeFrameFiles.values.forEach { it.delete() }
+      overlayBitmaps.values.forEach { it.recycle() }
+      trySend(ExportState.Error("ساخت فریم‌های معکوس ناموفق بود: ${error.localizedMessage ?: "خطای خواندن ویدیو"}"))
+      close()
+      return@callbackFlow
+    }
+
     // Generate timeline silence files off the main thread; large offsets must
     // never block the UI while the Transformer composition is being assembled.
     val transparentImageFile = if (secondaryVideoClips.isNotEmpty()) {
@@ -328,10 +357,17 @@ object ExportEngine {
       mainHandler.post {
         try {
           var clipTimelineCursorMs = 0L
-          val editedVideoItems = mainVideoClips.map { clip ->
-            val clipTimelineStartMs = clipTimelineCursorMs
-            clipTimelineCursorMs += clip.effectiveDurationMs
-            val mediaItem = if (clip.isFreezeFrame) {
+          val mainClipEditedItems = mainVideoClips.map { clip ->
+            val clipTimelineStartMs = mainTimelineStarts[clip.id] ?: clipTimelineCursorMs
+            clipTimelineCursorMs = clipTimelineStartMs + clip.effectiveDurationMs
+            val mediaItems = if (clip.isReversed) {
+              val frames = reverseFrameFiles[clip.id] ?: throw IllegalStateException("Reverse frames were not prepared.")
+              val frameMs = (1000L / settings.fps.coerceIn(24, 60)).coerceAtLeast(1L)
+              frames.mapIndexed { index, frame ->
+                val duration = minOf(frameMs, (clip.effectiveDurationMs - index * frameMs).coerceAtLeast(1L))
+                MediaItem.Builder().setUri(Uri.fromFile(frame)).setImageDurationMs(duration).build()
+              }
+            } else listOf(if (clip.isFreezeFrame) {
               val stillFile = freezeFrameFiles[clip.id]
                 ?: throw IllegalStateException("Freeze-frame image was not prepared.")
               MediaItem.Builder()
@@ -348,7 +384,7 @@ object ExportEngine {
                     .build()
                 )
                 .build()
-            }
+            })
 
             val videoEffects = mutableListOf<Effect>()
             if (clip.rotationDegrees != 0 || clip.scale != 1f) {
@@ -496,7 +532,7 @@ object ExportEngine {
             val videoTrack = project.tracks.firstOrNull {
               it.kind == TrackKind.VIDEO && it.trackIndex == clip.trackIndex
             }
-            val effectiveVideoVolume = if (videoTrack?.isMuted == true) 0f else {
+            val effectiveVideoVolume = if (clip.isReversed || videoTrack?.isMuted == true) 0f else {
               clip.volume.coerceIn(0f, 1f) * (videoTrack?.volume ?: 1f).coerceIn(0f, 1f)
             }
             val sourceAudioProcessors = if (effectiveVideoVolume <= 0.01f) {
@@ -508,25 +544,33 @@ object ExportEngine {
                 )
               )
             }
-            val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
-              .setEffects(androidx.media3.transformer.Effects(sourceAudioProcessors, videoEffects))
-              .setRemoveAudio(effectiveVideoVolume <= 0.01f)
-              .setFrameRate(settings.fps.coerceIn(24, 60))
-
-            // Media3 1.9 supports per-item speed providers. For uniform speed,
-            // this applies the same rate to both the video and its source audio,
-            // and keeps the exported duration aligned with VideoClip.effectiveDurationMs.
-            if (!clip.isFreezeFrame && clip.speed != 1f) {
-              val speed = clip.speed.coerceIn(0.2f, 5f)
-              editedItemBuilder.setSpeed(object : SpeedProvider {
-                override fun getSpeed(timeUs: Long): Float = speed
-                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-              })
+            val editedItems = mediaItems.map { mediaItem ->
+              val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
+                .setEffects(androidx.media3.transformer.Effects(sourceAudioProcessors, videoEffects))
+                .setRemoveAudio(effectiveVideoVolume <= 0.01f)
+                .setFrameRate(settings.fps.coerceIn(24, 60))
+              if (!clip.isFreezeFrame && !clip.isReversed && clip.speed != 1f) {
+                val speed = clip.speed.coerceIn(0.2f, 5f)
+                editedItemBuilder.setSpeed(object : SpeedProvider {
+                  override fun getSpeed(timeUs: Long): Float = speed
+                  override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                })
+              }
+              editedItemBuilder.build()
             }
-            editedItemBuilder.build()
+            clip to editedItems
           }
 
-          val videoSeq = EditedMediaItemSequence.withVideoFrom(editedVideoItems)
+          val mainClipSequences = mainClipEditedItems.map { (clip, clipItems) ->
+            val startMs = mainTimelineStarts[clip.id] ?: 0L
+            val sequenceItems = mutableListOf<EditedMediaItem>()
+            if (startMs > 0L) {
+              val gapFile = transparentImageFile ?: createTransparentImage(File(outputDir, "main_transparent.png"))
+              sequenceItems.add(createTransparentGapItem(gapFile, startMs, settings.fps))
+            }
+            sequenceItems.addAll(clipItems)
+            EditedMediaItemSequence.withVideoFrom(sequenceItems)
+          }
           val secondaryTrackIndexes = secondaryVideoClips.map { it.trackIndex }.distinct().sortedDescending()
           val secondarySequences = secondaryTrackIndexes.map { trackIndex ->
             val trackItems = mutableListOf<EditedMediaItem>()
@@ -608,7 +652,7 @@ object ExportEngine {
           // Register PIP sequences first (top layers), then the main video sequence.
           val sequences = mutableListOf<EditedMediaItemSequence>()
           sequences.addAll(secondarySequences)
-          sequences.add(videoSeq)
+          sequences.addAll(mainClipSequences)
 
           // Keep every audio clip in its own sequence. This allows overlapping
           // clips and uses a real silent WAV prefix to preserve timelineStartMs.
@@ -665,14 +709,34 @@ object ExportEngine {
           }
 
           val compositionBuilder = Composition.Builder(sequences)
-          if (secondaryTrackIndexes.isNotEmpty()) {
+          if (secondaryTrackIndexes.isNotEmpty() || mainClipSequences.size > 1) {
             compositionBuilder.setVideoCompositorSettings(object : VideoCompositorSettings {
               override fun getOutputSize(inputSizes: List<Size>): Size = inputSizes.last()
 
               override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
-                val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
-                  ?: return StaticOverlaySettings.Builder().build()
                 val timeMs = presentationTimeUs / 1000L
+                if (inputId >= secondaryTrackIndexes.size) {
+                  val mainIndex = inputId - secondaryTrackIndexes.size
+                  val mainClip = mainVideoClips.getOrNull(mainIndex) ?: return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+                  val start = mainTimelineStarts[mainClip.id] ?: 0L
+                  val end = start + mainClip.effectiveDurationMs
+                  if (timeMs < start || timeMs >= end) return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+                  var alpha = 1f
+                  val isIncomingTransition = mainClip.transitionType == com.example.core.model.TransitionType.CROSSFADE || mainClip.transitionType == com.example.core.model.TransitionType.DISSOLVE
+                  if (isIncomingTransition) {
+                    val d = mainClip.transitionDurationMs.coerceIn(1L, mainClip.effectiveDurationMs)
+                    if (timeMs < start + d) alpha = ((timeMs - start).toFloat() / d).coerceIn(0f, 1f)
+                  }
+                  val next = mainVideoClips.getOrNull(mainIndex + 1)
+                  if (next != null && (next.transitionType == com.example.core.model.TransitionType.CROSSFADE || next.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+                    val nextStart = mainTimelineStarts[next.id] ?: Long.MAX_VALUE
+                    val d = next.transitionDurationMs.coerceIn(1L, minOf(mainClip.effectiveDurationMs, next.effectiveDurationMs))
+                    if (timeMs >= nextStart) alpha = minOf(alpha, (1f - (timeMs - nextStart).toFloat() / d).coerceIn(0f, 1f))
+                  }
+                  return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
+                }
+                val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
+                  ?: return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
                 val activeLayer = secondaryVideoClips.firstOrNull { clip ->
                   clip.trackIndex == trackIndex &&
                     timeMs >= clip.timelineStartMs &&
@@ -700,6 +764,7 @@ object ExportEngine {
               override fun onCompleted(composition: Composition, result: ExportResult) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
                 freezeFrameFiles.values.forEach { it.delete() }
+                reverseFrameFiles.values.flatten().forEach { it.delete() }
                 transparentImageFile?.delete()
                 overlayBitmaps.values.forEach { it.recycle() }
                 launch(Dispatchers.IO) {
@@ -721,6 +786,7 @@ object ExportEngine {
               override fun onError(composition: Composition, result: ExportResult, exception: ExportException) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
                 freezeFrameFiles.values.forEach { it.delete() }
+                reverseFrameFiles.values.flatten().forEach { it.delete() }
                 trySend(ExportState.Error("Transformer export error: ${exception.localizedMessage ?: exception.errorCodeName}"))
                 close()
               }
@@ -756,6 +822,7 @@ object ExportEngine {
           mainHandler.post(runnable)
         } catch (e: Exception) {
           freezeFrameFiles.values.forEach { it.delete() }
+          reverseFrameFiles.values.flatten().forEach { it.delete() }
           transparentImageFile?.delete()
           overlayBitmaps.values.forEach { it.recycle() }
           trySend(ExportState.Error("Failed to start Media3 Transformer: ${e.localizedMessage}"))
@@ -964,6 +1031,37 @@ object ExportEngine {
     } catch (_: Exception) {
       null
     }
+  }
+
+
+  private fun extractReverseFrames(context: Context, clip: VideoClip, outputDir: File, requestedFps: Int): List<File> {
+    require(clip.isReversed && !clip.isFreezeFrame) { "Reverse frame extraction requires a reversed video clip." }
+    val fps = requestedFps.coerceIn(24, 60)
+    val frameMs = (1000L / fps).coerceAtLeast(1L)
+    val count = ceil(clip.effectiveDurationMs.toDouble() / frameMs).toInt().coerceAtLeast(1)
+    require(count <= 18000) { "Reverse export is limited to 10 minutes per clip at 30 fps." }
+    val retriever = MediaMetadataRetriever()
+    val files = mutableListOf<File>()
+    try {
+      retriever.setDataSource(context, Uri.parse(clip.uri))
+      repeat(count) { index ->
+        val sourceMs = (clip.trimEndMs - 1L - (index * frameMs * clip.speed.coerceIn(0.2f, 5f)).toLong())
+          .coerceIn(clip.trimStartMs, (clip.trimEndMs - 1L).coerceAtLeast(clip.trimStartMs))
+        val bitmap = retriever.getFrameAtTime(sourceMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+          ?: throw IllegalStateException("Could not decode reverse frame at " + sourceMs + "ms.")
+        val file = File(outputDir, "reverse_" + clip.id.hashCode() + "_" + index + "_" + System.currentTimeMillis() + ".jpg")
+        try {
+          file.outputStream().buffered().use { out ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) throw IllegalStateException("Could not save reverse frame " + index)
+          }
+        } finally { bitmap.recycle() }
+        files.add(file)
+      }
+      return files
+    } catch (error: Exception) {
+      files.forEach { it.delete() }
+      throw error
+    } finally { retriever.release() }
   }
 
   private fun createTransparentImage(file: File): File {
