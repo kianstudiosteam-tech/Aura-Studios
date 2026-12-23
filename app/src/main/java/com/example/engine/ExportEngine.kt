@@ -527,7 +527,7 @@ object ExportEngine {
           }
 
           val videoSeq = EditedMediaItemSequence.withVideoFrom(editedVideoItems)
-          val secondaryTrackIndexes = secondaryVideoClips.map { it.trackIndex }.distinct().sorted()
+          val secondaryTrackIndexes = secondaryVideoClips.map { it.trackIndex }.distinct().sortedDescending()
           val secondarySequences = secondaryTrackIndexes.map { trackIndex ->
             val trackItems = mutableListOf<EditedMediaItem>()
             var trackCursorMs = 0L

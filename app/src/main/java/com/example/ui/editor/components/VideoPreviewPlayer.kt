@@ -422,7 +422,7 @@ fun VideoPreviewPlayer(
       clip.trackIndex > 0 && !clip.uri.startsWith("sample://") &&
         playheadMs >= clip.timelineStartMs &&
         playheadMs < clip.timelineStartMs + clip.effectiveDurationMs
-    }
+    }.sortedBy { it.trackIndex }
   }
 
   var aspectMenuExpanded by remember { mutableStateOf(false) }
@@ -719,11 +719,16 @@ fun VideoPreviewPlayer(
             }
             ov.kind == OverlayKind.STICKER && hasMediaUri -> {
               BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val stickerSize = maxWidth * 0.22f * ov.scale.coerceIn(0.25f, 3f)
                 AsyncImage(
                   model = sourceUri,
                   contentDescription = ov.label,
                   modifier = Modifier
-                    .size(maxWidth * 0.22f * ov.scale.coerceIn(0.25f, 3f))
+                    .offset(
+                      x = maxWidth * ov.positionX.coerceIn(0f, 1f) - stickerSize / 2,
+                      y = maxHeight * ov.positionY.coerceIn(0f, 1f) - stickerSize / 2
+                    )
+                    .size(stickerSize)
                     .graphicsLayer {
                       alpha = ov.opacity.coerceIn(0f, 1f)
                       rotationZ = ov.rotation
