@@ -110,8 +110,12 @@ class VideoEngineTest {
       trimEndMs = 8000L,
       isReversed = true
     )
+    val reverseStart = VideoEngine.resolveActiveClip(listOf(clip), 0L)!!
+    assertEquals(7999L, reverseStart.localTimeMs)
     val revState = VideoEngine.resolveActiveClip(listOf(clip), 2000L)!!
-    assertEquals(6000L, revState.localTimeMs)
+    assertEquals(5999L, revState.localTimeMs)
+    val reverseEnd = VideoEngine.resolveActiveClip(listOf(clip), clip.effectiveDurationMs)!!
+    assertEquals(0L, reverseEnd.localTimeMs)
 
     val withFreeze = VideoEngine.createFreezeFrame(listOf(clip), 2000L)
     assertEquals(2, withFreeze.size)
