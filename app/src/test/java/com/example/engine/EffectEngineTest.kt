@@ -74,16 +74,18 @@ class EffectEngineTest {
   }
 
   @Test
-  fun maskOnlyClipsReceiveTheSharedPreviewAndExportShader() {
-    val clip = VideoClip(
+  fun maskOnlyClipsRequestTheSharedGpuShaderWithoutBuildingAndroidGlObjects() {
+    val maskedClip = VideoClip(
       uri = "content://masked-video",
       title = "Masked",
       maskType = com.example.core.model.MaskType.CIRCLE,
       maskFeather = 0.25f
     )
+    val plainClip = maskedClip.copy(maskType = com.example.core.model.MaskType.NONE)
 
-    val effects = EffectEngine.buildMedia3EffectsForClip(clip)
-    assertTrue(effects.any { it is AuraGlEffect })
+    assertTrue(EffectEngine.shouldBuildAuraGlEffect(maskedClip, emptyList()))
+    assertFalse(EffectEngine.shouldBuildAuraGlEffect(plainClip, emptyList()))
+    assertTrue(EffectEngine.shouldBuildAuraGlEffect(plainClip, listOf(EffectCatalog.createItem(EffectCatalog.allEffects.first()))))
   }
 
   @Test

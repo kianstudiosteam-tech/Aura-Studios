@@ -336,6 +336,9 @@ object EffectEngine {
     )
   }
 
+  fun shouldBuildAuraGlEffect(clip: VideoClip, stack: List<VideoEffectItem>): Boolean =
+    stack.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE
+
   @androidx.annotation.OptIn(UnstableApi::class)
   fun buildMedia3EffectsForClip(
     clip: VideoClip,
@@ -349,7 +352,7 @@ object EffectEngine {
       if (extraPreviewEffect != null && extraPreviewEffect.enabled) add(extraPreviewEffect)
     }
 
-    if (stack.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE) {
+    if (shouldBuildAuraGlEffect(clip, stack)) {
       // Dynamic time-driven MatrixTransformation for Motion, Camera & Keyframe scale/pan/rotation
       val hasMotion = stack.any {
         val def = EffectCatalog.resolveForItem(it)
