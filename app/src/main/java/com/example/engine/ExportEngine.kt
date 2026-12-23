@@ -40,6 +40,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -670,7 +671,7 @@ object ExportEngine {
 
               override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
                 val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
-                  ?: return OverlaySettings.Builder().build()
+                  ?: return StaticOverlaySettings.Builder().build()
                 val timeMs = presentationTimeUs / 1000L
                 val activeLayer = secondaryVideoClips.firstOrNull { clip ->
                   clip.trackIndex == trackIndex &&
