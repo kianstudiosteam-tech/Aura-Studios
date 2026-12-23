@@ -159,6 +159,11 @@ fun EditorScreen(
       }
     } else {
       val proj = project!!
+      val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
+      val usePlayerClock = mainClips.isNotEmpty() && mainClips.all {
+        !it.uri.startsWith("sample://") && !it.isReversed && !it.isFreezeFrame &&
+          it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+      }
 
       Column(modifier = Modifier.fillMaxSize()) {
         // 1. Studio Top Bar
@@ -280,6 +285,7 @@ fun EditorScreen(
             onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
             previewEffect = previewingEffectItem,
             hardwareAcceleration = studioSettings.hardwareAcceleration,
+            usePlayerClock = usePlayerClock,
             onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
             isPlaybackActive = !isFullscreenPreview,
             modifier = Modifier.fillMaxSize()
@@ -314,11 +320,6 @@ fun EditorScreen(
                 .clip(CircleShape)
                 .background(AccentCyan)
                 .clickable {
-                  val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
-                  val usePlayerClock = mainClips.isNotEmpty() && mainClips.all {
-                    !it.uri.startsWith("sample://") && !it.isReversed && !it.isFreezeFrame &&
-                      it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
-                  }
                   viewModel.togglePlayPause(useExternalClock = usePlayerClock)
                 }
                 .testTag("playback_play_pause_btn"),
@@ -537,6 +538,7 @@ fun EditorScreen(
               onChangeAspectRatio = { viewModel.updateProjectAspectRatio(it) },
               previewEffect = previewingEffectItem,
               hardwareAcceleration = studioSettings.hardwareAcceleration,
+              usePlayerClock = usePlayerClock,
               onPlaybackPositionChanged = { viewModel.updatePlaybackPositionFromPlayer(it) },
               isPlaybackActive = true,
               modifier = Modifier.fillMaxSize()
