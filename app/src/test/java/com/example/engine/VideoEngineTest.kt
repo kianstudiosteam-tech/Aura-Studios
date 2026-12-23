@@ -110,6 +110,34 @@ class VideoEngineTest {
   }
 
   @Test
+  fun speedCurveUsesIntegratedSourceTimeAndReachesTrimEnd() {
+    val curves = listOf(
+      SpeedCurveType.UNIFORM to 2000L,
+      SpeedCurveType.HERO_RAMP to 2000L,
+      SpeedCurveType.BULLET to 1231L,
+      SpeedCurveType.FLASH_IN to 2428L,
+      SpeedCurveType.FLASH_OUT to 1533L
+    )
+
+    curves.forEach { (curve, expectedMidpointMs) ->
+      val clip = VideoClip(
+        id = curve.name,
+        uri = "uri",
+        title = curve.name,
+        sourceDurationMs = 4000L,
+        trimStartMs = 0L,
+        trimEndMs = 4000L,
+        speedCurve = curve
+      )
+
+      val midpoint = VideoEngine.resolveActiveClip(listOf(clip), 2000L)!!
+      assertEquals("$curve midpoint", expectedMidpointMs, midpoint.localTimeMs)
+      val end = VideoEngine.resolveActiveClip(listOf(clip), clip.effectiveDurationMs)!!
+      assertEquals("$curve reaches source trim end", 4000L, end.localTimeMs)
+    }
+  }
+
+  @Test
   fun testTrimAndMoveClip() {
     val c1 = VideoClip(id = "c1", uri = "uri1", title = "Clip 1", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
     val c2 = VideoClip(id = "c2", uri = "uri2", title = "Clip 2", sourceDurationMs = 10000L, trimStartMs = 0L, trimEndMs = 10000L)
