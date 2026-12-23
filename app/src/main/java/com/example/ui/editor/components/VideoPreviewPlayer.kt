@@ -583,6 +583,7 @@ fun VideoPreviewPlayer(
               factory = { ctx ->
                 PlayerView(ctx).apply {
                   useController = false
+                  setUseTextureView(true)
                   player = exoPlayer
                 }
               },
