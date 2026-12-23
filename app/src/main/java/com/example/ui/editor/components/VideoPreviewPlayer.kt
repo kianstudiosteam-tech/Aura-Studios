@@ -686,7 +686,9 @@ fun VideoPreviewPlayer(
               scale = clip.scale,
               rotation = clip.rotationDegrees.toFloat(),
               opacity = clip.opacity,
-              stackIndex = index
+              stackIndex = index,
+              isReversed = clip.isReversed,
+              isFreezeFrame = clip.isFreezeFrame
             )
           }
         }
@@ -705,7 +707,9 @@ fun VideoPreviewPlayer(
                 scale = ov.scale,
                 rotation = ov.rotation,
                 opacity = ov.opacity,
-                stackIndex = 0
+                stackIndex = 0,
+                isReversed = false,
+                isFreezeFrame = false
               )
             }
             ov.kind == OverlayKind.STICKER && hasMediaUri -> {
@@ -939,7 +943,9 @@ private fun PipVideoOverlay(
   scale: Float,
   rotation: Float,
   opacity: Float,
-  stackIndex: Int
+  stackIndex: Int,
+  isReversed: Boolean,
+  isFreezeFrame: Boolean
 ) {
   val context = LocalContext.current
   val pipPlayer = remember(context, uri) {
@@ -955,11 +961,18 @@ private fun PipVideoOverlay(
     pipPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
     pipPlayer.prepare()
   }
-  LaunchedEffect(pipPlayer, localTimeMs, isPlaying) {
-    if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 250L) {
-      pipPlayer.seekTo(localTimeMs)
+  LaunchedEffect(pipPlayer, localTimeMs, isPlaying, isReversed, isFreezeFrame) {
+    if (isReversed || isFreezeFrame) {
+      pipPlayer.pause()
+      if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 45L) {
+        pipPlayer.seekTo(localTimeMs)
+      }
+    } else {
+      if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 180L) {
+        pipPlayer.seekTo(localTimeMs)
+      }
+      if (isPlaying) pipPlayer.play() else pipPlayer.pause()
     }
-    if (isPlaying) pipPlayer.play() else pipPlayer.pause()
   }
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
     AndroidView(
