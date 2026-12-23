@@ -958,7 +958,9 @@ private fun PipVideoOverlay(
     onDispose { pipPlayer.release() }
   }
   LaunchedEffect(pipPlayer, uri) {
-    pipPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+    // Start at the current timeline source timestamp, including when the user
+    // opens a PIP clip while the editor is paused after scrubbing.
+    pipPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)), localTimeMs)
     pipPlayer.prepare()
   }
   LaunchedEffect(pipPlayer, localTimeMs, isPlaying, isReversed, isFreezeFrame) {
