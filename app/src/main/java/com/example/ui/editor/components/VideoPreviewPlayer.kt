@@ -279,7 +279,18 @@ fun VideoPreviewPlayer(
           break
         }
         if (exoPlayer.isPlaying) {
-          val sourceOffsetMs = (exoPlayer.currentPosition - activeClip.trimStartMs).coerceAtLeast(0L)
+          val sourcePositionMs = exoPlayer.currentPosition
+          // ExoPlayer is intentionally given the full source item so seeks can
+          // use absolute source timestamps. Stop at this clip's trim boundary;
+          // otherwise playback leaks into the untrimmed tail before the next
+          // timeline clip is activated.
+          if (!activeClip.isReversed && sourcePositionMs >= activeClip.trimEndMs) {
+            exoPlayer.pause()
+            playbackPositionCallback.value(clipStartTimelineMs + activeClip.effectiveDurationMs)
+            break
+          }
+          val sourceOffsetMs = (sourcePositionMs - activeClip.trimStartMs)
+            .coerceIn(0L, (activeClip.trimEndMs - activeClip.trimStartMs).coerceAtLeast(0L))
           val timelineOffsetMs = (sourceOffsetMs / activeClip.speed.coerceIn(0.2f, 5f)).toLong()
           playbackPositionCallback.value(clipStartTimelineMs + timelineOffsetMs)
         }
