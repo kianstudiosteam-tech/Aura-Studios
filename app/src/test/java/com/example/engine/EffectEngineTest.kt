@@ -89,6 +89,22 @@ class EffectEngineTest {
   }
 
   @Test
+  fun transitionProgressUsesTheConfiguredEndWindow() {
+    val clip = VideoClip(
+      uri = "sample://transition",
+      title = "Transition",
+      sourceDurationMs = 5000L,
+      trimEndMs = 5000L,
+      transitionDurationMs = 1000L,
+      transitionType = com.example.core.model.TransitionType.SLIDE_LEFT
+    )
+
+    assertEquals(0f, EffectEngine.transitionProgressAtTime(clip, 3999L), 0.001f)
+    assertEquals(0.5f, EffectEngine.transitionProgressAtTime(clip, 4500L), 0.001f)
+    assertEquals(1f, EffectEngine.transitionProgressAtTime(clip, 5000L), 0.001f)
+  }
+
+  @Test
   fun aggregateColorMatrixAndCameraMotionRespondToStackedEffects() {
     val cinematic = EffectCatalog.forCategory(EffectCategoryV3.CINEMATIC).first()
     val shake = EffectCatalog.forCategory(EffectCategoryV3.MOTION_CAMERA).first()

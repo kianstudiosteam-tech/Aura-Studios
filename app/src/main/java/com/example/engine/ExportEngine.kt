@@ -211,7 +211,8 @@ object ExportEngine {
         clip.keyframes.isNotEmpty() ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
         clip.cropRight != 1f || clip.cropBottom != 1f ||
-        clip.transitionType != com.example.core.model.TransitionType.NONE
+        clip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+        clip.transitionType == com.example.core.model.TransitionType.DISSOLVE
     }
     val unsupportedAudioEdits = project.audioClips.any { audioClip ->
       audioClip.eqBassDb != 0f || audioClip.eqMidDb != 0f ||
