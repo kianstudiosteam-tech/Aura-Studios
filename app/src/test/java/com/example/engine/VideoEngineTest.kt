@@ -9,6 +9,7 @@ import com.example.core.model.Project
 import com.example.core.model.SpeedCurveType
 import com.example.core.model.VideoClip
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
