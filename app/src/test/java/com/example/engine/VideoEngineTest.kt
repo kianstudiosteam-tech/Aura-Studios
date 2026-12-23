@@ -392,6 +392,54 @@ class VideoEngineTest {
   }
 
   @Test
+  fun reverseClipsAreAcceptedForUniformSpeedExport() {
+    val clip = VideoClip(
+      id = "reverse-export",
+      uri = "content://video",
+      title = "Reverse",
+      sourceDurationMs = 5000L,
+      trimStartMs = 500L,
+      trimEndMs = 4500L,
+      isReversed = true
+    )
+    assertTrue(ExportEngine.isClipExportSupported(clip))
+    assertFalse(ExportEngine.isClipExportSupported(clip.copy(speedCurve = SpeedCurveType.HERO_RAMP)))
+  }
+
+  @Test
+  fun crossfadeAndDissolveOverlapAdjacentMainClipsOnTimeline() {
+    val first = VideoClip(
+      id = "first",
+      uri = "first",
+      title = "First",
+      sourceDurationMs = 4000L,
+      trimEndMs = 4000L
+    )
+    val second = VideoClip(
+      id = "second",
+      uri = "second",
+      title = "Second",
+      sourceDurationMs = 3000L,
+      trimEndMs = 3000L,
+      transitionType = com.example.core.model.TransitionType.CROSSFADE,
+      transitionDurationMs = 800L
+    )
+    val third = VideoClip(
+      id = "third",
+      uri = "third",
+      title = "Third",
+      sourceDurationMs = 2000L,
+      trimEndMs = 2000L,
+      transitionType = com.example.core.model.TransitionType.DISSOLVE,
+      transitionDurationMs = 500L
+    )
+    val starts = ExportEngine.calculateMainClipTimelineStarts(listOf(first, second, third))
+    assertEquals(0L, starts["first"])
+    assertEquals(3200L, starts["second"])
+    assertEquals(5700L, starts["third"])
+  }
+
+  @Test
   fun testProjectDurationCalculation() {
     val project = Project(
       name = "Test Project",
