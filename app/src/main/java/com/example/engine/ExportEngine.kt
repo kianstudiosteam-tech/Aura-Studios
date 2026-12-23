@@ -43,6 +43,7 @@ import com.example.core.model.FilterType
 import com.example.core.model.Project
 import com.example.core.model.TextAnimType
 import com.example.core.model.TextAlignMode
+import com.example.core.model.TrackKind
 import com.example.core.model.VideoClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -339,18 +340,24 @@ object ExportEngine {
             }
             videoEffects.add(Presentation.createForWidthAndHeight(settings.width, settings.height, Presentation.LAYOUT_SCALE_TO_FIT))
 
-            val sourceAudioProcessors = if (clip.volume <= 0.01f) {
+            val videoTrack = project.tracks.firstOrNull {
+              it.kind == TrackKind.VIDEO && it.trackIndex == clip.trackIndex
+            }
+            val effectiveVideoVolume = if (videoTrack?.isMuted == true) 0f else {
+              clip.volume.coerceIn(0f, 1f) * (videoTrack?.volume ?: 1f).coerceIn(0f, 1f)
+            }
+            val sourceAudioProcessors = if (effectiveVideoVolume <= 0.01f) {
               emptyList()
             } else {
               listOf(
                 GainProcessor(
-                  DefaultGainProvider.Builder(clip.volume.coerceIn(0f, 1f)).build()
+                  DefaultGainProvider.Builder(effectiveVideoVolume).build()
                 )
               )
             }
             EditedMediaItem.Builder(mediaItem)
               .setEffects(androidx.media3.transformer.Effects(sourceAudioProcessors, videoEffects))
-              .setRemoveAudio(clip.volume <= 0.01f)
+              .setRemoveAudio(effectiveVideoVolume <= 0.01f)
               .build()
           }
 
@@ -369,7 +376,13 @@ object ExportEngine {
               )
             }
 
-            val gainBuilder = DefaultGainProvider.Builder(ac.volume.coerceIn(0f, 1f))
+            val audioTrack = project.tracks.firstOrNull {
+              it.kind == TrackKind.AUDIO && it.trackIndex == ac.trackIndex
+            }
+            val effectiveAudioVolume = if (audioTrack?.isMuted == true) 0f else {
+              ac.volume.coerceIn(0f, 1f) * (audioTrack?.volume ?: 1f).coerceIn(0f, 1f)
+            }
+            val gainBuilder = DefaultGainProvider.Builder(effectiveAudioVolume)
             val fadeInMs = ac.fadeInMs.coerceIn(0L, ac.effectiveDurationMs)
             val fadeOutMs = ac.fadeOutMs.coerceIn(0L, ac.effectiveDurationMs)
             if (fadeInMs > 0L) {
