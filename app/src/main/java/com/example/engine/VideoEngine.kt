@@ -51,7 +51,7 @@ object VideoEngine {
       if ((playheadMs >= accumulatedMs && playheadMs < clipEnd) ||
         (i == mainClips.lastIndex && playheadMs == clipEnd)) {
         val rawOffset = (playheadMs - accumulatedMs).coerceAtLeast(0L)
-        val localOffset = if (clip.isFreezeFrame) 0L else (rawOffset * effectiveSpeedAt(clip, rawOffset, duration)).toLong()
+        val localOffset = if (clip.isFreezeFrame) 0L else sourceOffsetAtTimelinePosition(clip, rawOffset, duration)
         val localTime = if (clip.isFreezeFrame) {
           clip.freezeFrameAtMs.coerceIn(0L, clip.sourceDurationMs)
         } else if (clip.isReversed) {
@@ -92,16 +92,52 @@ object VideoEngine {
     return null
   }
 
-  private fun effectiveSpeedAt(clip: VideoClip, offsetMs: Long, totalMs: Long): Float {
-    val progress = (offsetMs.toFloat() / totalMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-    val curveMultiplier = when (clip.speedCurve) {
-      SpeedCurveType.UNIFORM -> 1.0f
-      SpeedCurveType.HERO_RAMP -> if (progress in 0.35f..0.65f) 0.45f else 1.55f
-      SpeedCurveType.BULLET -> if (progress < 0.2f || progress > 0.8f) 1.8f else 0.35f
-      SpeedCurveType.FLASH_IN -> (2.0f - progress * 1.2f)
-      SpeedCurveType.FLASH_OUT -> (0.8f + progress * 1.4f)
+  /**
+   * Converts timeline time to source-media time by integrating the speed curve.
+   * Multiplying elapsed time by the instantaneous speed is incorrect for ramps:
+   * it makes scrubbing jump to the wrong source frame and causes playback drift.
+   * Curves are normalized by their mean so the final timeline frame still lands
+   * exactly on trimEndMs while preserving the clip's configured overall speed.
+   */
+  private fun sourceOffsetAtTimelinePosition(
+    clip: VideoClip,
+    offsetMs: Long,
+    totalMs: Long
+  ): Long {
+    val safeTotalMs = totalMs.coerceAtLeast(1L)
+    val progress = (offsetMs.toDouble() / safeTotalMs.toDouble()).coerceIn(0.0, 1.0)
+
+    fun integratePiecewise(
+      p: Double,
+      firstEnd: Double,
+      firstSpeed: Double,
+      secondEnd: Double,
+      secondSpeed: Double,
+      finalSpeed: Double
+    ): Double {
+      val first = minOf(p, firstEnd) * firstSpeed
+      val second = (minOf(p, secondEnd) - firstEnd).coerceAtLeast(0.0) * secondSpeed
+      val third = (p - secondEnd).coerceAtLeast(0.0) * finalSpeed
+      return first + second + third
     }
-    return (clip.speed * curveMultiplier).coerceIn(0.2f, 5.0f)
+
+    val integrated = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> progress
+      SpeedCurveType.HERO_RAMP -> integratePiecewise(progress, 0.35, 1.55, 0.65, 0.45, 1.55)
+      SpeedCurveType.BULLET -> integratePiecewise(progress, 0.20, 1.80, 0.80, 0.35, 1.80)
+      SpeedCurveType.FLASH_IN -> 2.0 * progress - 0.6 * progress * progress
+      SpeedCurveType.FLASH_OUT -> 0.8 * progress + 0.7 * progress * progress
+    }
+    val average = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> 1.0
+      SpeedCurveType.HERO_RAMP -> 1.22
+      SpeedCurveType.BULLET -> 1.51
+      SpeedCurveType.FLASH_IN -> 1.40
+      SpeedCurveType.FLASH_OUT -> 1.50
+    }
+    val sourceOffset = offsetMs.toDouble() * clip.speed.coerceIn(0.2f, 5.0f) *
+      (integrated / average)
+    return sourceOffset.toLong().coerceIn(0L, (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L))
   }
 
   private fun interpolateKeyframes(clip: VideoClip, localOffsetMs: Long): Keyframe {
