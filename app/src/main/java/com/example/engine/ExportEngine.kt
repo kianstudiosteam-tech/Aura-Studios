@@ -715,7 +715,7 @@ object ExportEngine {
           val compositionBuilder = Composition.Builder(sequences)
           if (secondaryTrackIndexes.isNotEmpty() || mainClipSequences.size > 1) {
             compositionBuilder.setVideoCompositorSettings(object : VideoCompositorSettings {
-              override fun getOutputSize(inputSizes: List<Size>): Size = inputSizes.last()
+              override fun getOutputSize(inputSizes: List<Size>): Size = Size(settings.width, settings.height)
 
               override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
                 val timeMs = presentationTimeUs / 1000L
