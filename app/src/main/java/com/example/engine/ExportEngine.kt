@@ -3,10 +3,12 @@ package com.example.engine
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
@@ -44,6 +46,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.example.core.model.FilterType
+import com.example.core.model.OverlayKind
 import com.example.core.model.Project
 import com.example.core.model.TextAnimType
 import com.example.core.model.TextAlignMode
@@ -188,7 +191,11 @@ object ExportEngine {
       audioClip.eqBassDb != 0f || audioClip.eqMidDb != 0f ||
         audioClip.eqTrebleDb != 0f || audioClip.noiseReduction
     }
-    if (unsupportedVideoTracks || unsupportedClipEdits || unsupportedAudioEdits || project.overlays.isNotEmpty()) {
+    val unsupportedOverlays = project.overlays.any { overlay ->
+      overlay.kind == OverlayKind.PIP_VIDEO ||
+        !(overlay.symbolOrUri.startsWith("content://") || overlay.symbolOrUri.startsWith("file://"))
+    }
+    if (unsupportedVideoTracks || unsupportedClipEdits || unsupportedAudioEdits || unsupportedOverlays) {
       trySend(
         ExportState.Error(
           "این پروژه از قابلیت‌هایی استفاده می‌کند که هنوز در مسیر خروجی نهایی پیاده‌سازی نشده‌اند (مثل لایه ویدیویی دوم، ترنزیشن، سرعت متغیر، ماسک، جابه‌جایی Keyframe، Overlay یا EQ). برای جلوگیری از خروجی ناقص، فعلاً Export متوقف شد."
@@ -211,6 +218,21 @@ object ExportEngine {
       return@callbackFlow
     }
 
+    // Decode local sticker/light overlays off the main thread so export never
+    // blocks the editor while opening large image assets.
+    val overlayBitmaps = try {
+      withContext(Dispatchers.IO) {
+        project.overlays.associate { overlay ->
+          overlay.id to (loadOverlayBitmap(context, overlay.symbolOrUri)
+            ?: throw IllegalStateException("Could not decode overlay image: ${overlay.label}"))
+        }
+      }
+    } catch (error: Exception) {
+      trySend(ExportState.Error("بارگذاری تصویر لایه ناموفق بود: ${error.localizedMessage ?: "فایل تصویر نامعتبر"}"))
+      close()
+      return@callbackFlow
+    }
+
     // Extract freeze-frame sources off the main thread. Media3 Transformer
     // treats a still image with an explicit duration as a normal video segment.
     val freezeFrameFiles = try {
@@ -220,6 +242,7 @@ object ExportEngine {
         }
       }
     } catch (error: Exception) {
+      overlayBitmaps.values.forEach { it.recycle() }
       trySend(ExportState.Error("استخراج فریم ثابت ناموفق بود: ${error.localizedMessage ?: "خطای فایل ویدیو"}"))
       close()
       return@callbackFlow
@@ -282,7 +305,7 @@ object ExportEngine {
 
             // Text layers were visible in the editor preview but were not part of
             // the real Media3 export path. Render them as timestamp-aware overlays.
-            if (project.textLayers.isNotEmpty()) {
+            if (project.textLayers.isNotEmpty() || overlayBitmaps.isNotEmpty()) {
               val textOverlay = object : CanvasOverlay(true) {
                 override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
                   val frameTimeMs = clipTimelineStartMs + (presentationTimeUs / 1000L)
@@ -378,6 +401,30 @@ object ExportEngine {
                     }
                     canvas.translate(left, top)
                     layout.draw(canvas)
+                    canvas.restore()
+                  }
+
+                  project.overlays.forEach { overlay ->
+                    val overlayEndMs = overlay.timelineStartMs + overlay.durationMs.coerceAtLeast(1L)
+                    if (frameTimeMs < overlay.timelineStartMs || frameTimeMs >= overlayEndMs) return@forEach
+                    val bitmap = overlayBitmaps[overlay.id] ?: return@forEach
+                    val targetWidth = minOf(canvas.width, canvas.height) * 0.22f *
+                      overlay.scale.coerceIn(0.1f, 5f)
+                    val targetHeight = targetWidth * bitmap.height.toFloat() / bitmap.width.toFloat()
+                    val centerX = canvas.width * overlay.positionX.coerceIn(0f, 1f)
+                    val centerY = canvas.height * overlay.positionY.coerceIn(0f, 1f)
+                    val destination = RectF(
+                      centerX - targetWidth / 2f,
+                      centerY - targetHeight / 2f,
+                      centerX + targetWidth / 2f,
+                      centerY + targetHeight / 2f
+                    )
+                    val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                      alpha = (overlay.opacity.coerceIn(0f, 1f) * 255f).toInt()
+                    }
+                    canvas.save()
+                    canvas.rotate(overlay.rotation, centerX, centerY)
+                    canvas.drawBitmap(bitmap, null, destination, overlayPaint)
                     canvas.restore()
                   }
                 }
@@ -485,6 +532,7 @@ object ExportEngine {
               override fun onCompleted(composition: Composition, result: ExportResult) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
                 freezeFrameFiles.values.forEach { it.delete() }
+                overlayBitmaps.values.forEach { it.recycle() }
                 launch(Dispatchers.IO) {
                   val galleryUri = saveToMediaStore(context, outputFile, safeName)
                   val bytes = if (outputFile.exists()) outputFile.length() else result.fileSizeBytes
@@ -539,6 +587,7 @@ object ExportEngine {
           mainHandler.post(runnable)
         } catch (e: Exception) {
           freezeFrameFiles.values.forEach { it.delete() }
+          overlayBitmaps.values.forEach { it.recycle() }
           trySend(ExportState.Error("Failed to start Media3 Transformer: ${e.localizedMessage}"))
           close()
         }
@@ -745,6 +794,12 @@ object ExportEngine {
     } catch (_: Exception) {
       null
     }
+  }
+
+  private fun loadOverlayBitmap(context: Context, uriString: String): Bitmap? {
+    val uri = Uri.parse(uriString)
+    if (uri.scheme != "content" && uri.scheme != "file") return null
+    return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
   }
 
   private fun extractFreezeFrameImage(context: Context, clip: VideoClip, outputDir: File): File {
