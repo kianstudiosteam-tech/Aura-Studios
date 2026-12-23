@@ -16,6 +16,37 @@ import org.junit.Test
 class VideoEngineTest {
 
   @Test
+  fun uniformSpeedClipsAreAllowedInMedia3Export() {
+    val base = VideoClip(
+      id = "speed-export",
+      uri = "content://video",
+      title = "Speed export",
+      sourceDurationMs = 10000L,
+      trimEndMs = 10000L
+    )
+
+    assertTrue(ExportEngine.isUniformSpeedExportSupported(base))
+    assertTrue(ExportEngine.isUniformSpeedExportSupported(base.copy(speed = 0.5f)))
+    assertTrue(ExportEngine.isUniformSpeedExportSupported(base.copy(speed = 2f)))
+  }
+
+  @Test
+  fun unsupportedSpeedModesRemainBlockedFromExport() {
+    val base = VideoClip(
+      id = "speed-export-unsupported",
+      uri = "content://video",
+      title = "Unsupported speed export",
+      sourceDurationMs = 10000L,
+      trimEndMs = 10000L
+    )
+
+    assertTrue(!ExportEngine.isUniformSpeedExportSupported(base.copy(speedCurve = SpeedCurveType.HERO_RAMP)))
+    assertTrue(!ExportEngine.isUniformSpeedExportSupported(base.copy(isReversed = true)))
+    assertTrue(!ExportEngine.isUniformSpeedExportSupported(base.copy(isFreezeFrame = true)))
+    assertTrue(!ExportEngine.isUniformSpeedExportSupported(base.copy(speed = 0.1f)))
+  }
+
+  @Test
   fun testTimecodeFormatting() {
     val ms = 65500L // 1 minute, 5 seconds, 15 frames at 30fps
     val tc = VideoEngine.formatTimecode(ms, 30)
