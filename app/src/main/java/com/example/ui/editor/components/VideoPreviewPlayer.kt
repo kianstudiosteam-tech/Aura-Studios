@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -74,6 +76,7 @@ import com.example.core.model.AudioClip
 import com.example.core.model.FilterType
 import com.example.core.model.MaskType
 import com.example.core.model.Project
+import com.example.core.model.OverlayKind
 import com.example.core.model.TextAlignMode
 import com.example.core.model.TextAnimType
 import com.example.core.model.TransitionType
@@ -642,25 +645,51 @@ fun VideoPreviewPlayer(
           )
         }
 
-        // Active Overlays / Stickers / Motion Graphics
+        // Active overlays are composited as actual media when their source is a URI.
+        // PIP videos use an independent player so the main preview clock remains stable.
         activeOverlays.forEach { ov ->
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .padding(16.dp),
-            contentAlignment = Alignment.TopEnd
-          ) {
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = Color(0x9906070B),
-              border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.6f))
-            ) {
-              Text(
-                text = "${ov.symbolOrUri} ${ov.label}",
-                style = MaterialTheme.typography.labelMedium,
-                color = AccentAmber,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+          val sourceUri = Uri.parse(ov.symbolOrUri)
+          val hasMediaUri = sourceUri.scheme in setOf("content", "file", "http", "https")
+          when {
+            ov.kind == OverlayKind.PIP_VIDEO && hasMediaUri -> {
+              PipVideoOverlay(
+                uri = ov.symbolOrUri,
+                localTimeMs = (playheadMs - ov.timelineStartMs).coerceAtLeast(0L),
+                isPlaying = isPlaying,
+                scale = ov.scale,
+                rotation = ov.rotation,
+                opacity = ov.opacity
               )
+            }
+            ov.kind == OverlayKind.STICKER && hasMediaUri -> {
+              BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                AsyncImage(
+                  model = sourceUri,
+                  contentDescription = ov.label,
+                  modifier = Modifier
+                    .size(maxWidth * 0.22f * ov.scale.coerceIn(0.25f, 3f))
+                    .graphicsLayer {
+                      alpha = ov.opacity.coerceIn(0f, 1f)
+                      rotationZ = ov.rotation
+                    }
+                )
+              }
+            }
+            else -> {
+              Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopEnd) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = Color(0x9906070B),
+                  border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.6f))
+                ) {
+                  Text(
+                    text = "${ov.symbolOrUri} ${ov.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentAmber,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                  )
+                }
+              }
             }
           }
         }
@@ -851,6 +880,59 @@ fun VideoPreviewPlayer(
         }
       }
     }
+  }
+}
+
+
+@Composable
+private fun PipVideoOverlay(
+  uri: String,
+  localTimeMs: Long,
+  isPlaying: Boolean,
+  scale: Float,
+  rotation: Float,
+  opacity: Float
+) {
+  val context = LocalContext.current
+  val pipPlayer = remember(context, uri) {
+    ExoPlayer.Builder(context).build().apply {
+      repeatMode = Player.REPEAT_MODE_OFF
+      volume = 0f
+    }
+  }
+  DisposableEffect(pipPlayer) {
+    onDispose { pipPlayer.release() }
+  }
+  LaunchedEffect(pipPlayer, uri) {
+    pipPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+    pipPlayer.prepare()
+  }
+  LaunchedEffect(pipPlayer, localTimeMs, isPlaying) {
+    if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 250L) {
+      pipPlayer.seekTo(localTimeMs)
+    }
+    if (isPlaying) pipPlayer.play() else pipPlayer.pause()
+  }
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+    AndroidView(
+      factory = { ctx ->
+        PlayerView(ctx).apply {
+          useController = false
+          player = pipPlayer
+        }
+      },
+      modifier = Modifier
+        .padding(12.dp)
+        .width(132.dp)
+        .aspectRatio(16f / 9f)
+        .clip(RoundedCornerShape(10.dp))
+        .graphicsLayer {
+          scaleX = scale.coerceIn(0.25f, 3f)
+          scaleY = scale.coerceIn(0.25f, 3f)
+          rotationZ = rotation
+          alpha = opacity.coerceIn(0f, 1f)
+        }
+    )
   }
 }
 
