@@ -130,9 +130,9 @@ sealed interface ExportState {
 object ExportEngine {
 
   /**
-   * Uniform clip speed is supported by Media3's EditedMediaItem SpeedProvider.
-   * Non-uniform curves and reverse playback still need a separate frame/timestamp
-   * mapping pipeline. Freeze frames use a timed still-image input instead.
+   * Uniform speed uses Media3's SpeedProvider. Reverse clips are exported as
+   * timestamped still-frame sequences; reverse audio is muted. Freeze frames
+   * use a timed still-image input instead.
    */
   fun isUniformSpeedExportSupported(clip: VideoClip): Boolean =
     !clip.isFreezeFrame &&
