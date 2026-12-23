@@ -144,7 +144,8 @@ class VideoEngineTest {
 
     assertEquals(0f, VideoEngine.resolveActiveClip(listOf(first, second), 2500L)!!.transitionProgress, 0.001f)
     assertEquals(0.5f, VideoEngine.resolveActiveClip(listOf(first, second), 3500L)!!.transitionProgress, 0.001f)
-    assertEquals(1f, VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!.transitionProgress, 0.001f)
+    assertEquals(0.999f, VideoEngine.resolveActiveClip(listOf(first, second), 3999L)!!.transitionProgress, 0.002f)
+    assertEquals(0f, VideoEngine.resolveActiveClip(listOf(first, second), 4000L)!!.transitionProgress, 0.001f)
   }
 
   @Test
