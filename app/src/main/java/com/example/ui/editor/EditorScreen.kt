@@ -161,8 +161,8 @@ fun EditorScreen(
       val proj = project!!
       val mainClips = proj.videoClips.filter { it.trackIndex == 0 }
       val usePlayerClock = mainClips.isNotEmpty() && mainClips.all {
-        !it.uri.startsWith("sample://") && !it.isReversed && !it.isFreezeFrame &&
-          it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+        !it.uri.startsWith("sample://") && !it.isFreezeFrame &&
+          (it.isReversed || it.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM)
       }
 
       Column(modifier = Modifier.fillMaxSize()) {
