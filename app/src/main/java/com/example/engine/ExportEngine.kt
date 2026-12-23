@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -9,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
+import android.media.MediaMetadataRetriever
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -121,8 +123,8 @@ object ExportEngine {
 
   /**
    * Uniform clip speed is supported by Media3's EditedMediaItem SpeedProvider.
-   * Non-uniform curves, reverse playback and freeze frames still need a separate
-   * frame/timestamp mapping pipeline and must not silently export as normal speed.
+   * Non-uniform curves and reverse playback still need a separate frame/timestamp
+   * mapping pipeline. Freeze frames use a timed still-image input instead.
    */
   fun isUniformSpeedExportSupported(clip: VideoClip): Boolean =
     !clip.isReversed &&
@@ -130,6 +132,14 @@ object ExportEngine {
       clip.speed.isFinite() &&
       clip.speed in 0.2f..5f &&
       clip.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+
+  /** Freeze frames are exported as timed still-image inputs, not normal-speed video. */
+  fun isClipExportSupported(clip: VideoClip): Boolean =
+    if (clip.isFreezeFrame) {
+      !clip.isReversed && clip.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+    } else {
+      isUniformSpeedExportSupported(clip)
+    }
 
   fun estimateFileSizeMb(durationSeconds: Float, bitrateMbps: Float, audioKbps: Int = 320): Float {
     val videoMb = (durationSeconds * bitrateMbps) / 8f
@@ -167,7 +177,7 @@ object ExportEngine {
 
     val unsupportedVideoTracks = project.videoClips.any { it.trackIndex != 0 }
     val unsupportedClipEdits = mainVideoClips.any { clip ->
-      !isUniformSpeedExportSupported(clip) ||
+      !isClipExportSupported(clip) ||
         clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
         clip.keyframes.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
@@ -201,6 +211,20 @@ object ExportEngine {
       return@callbackFlow
     }
 
+    // Extract freeze-frame sources off the main thread. Media3 Transformer
+    // treats a still image with an explicit duration as a normal video segment.
+    val freezeFrameFiles = try {
+      withContext(Dispatchers.IO) {
+        mainVideoClips.filter { it.isFreezeFrame }.associate { clip ->
+          clip.id to extractFreezeFrameImage(context, clip, outputDir)
+        }
+      }
+    } catch (error: Exception) {
+      trySend(ExportState.Error("استخراج فریم ثابت ناموفق بود: ${error.localizedMessage ?: "خطای فایل ویدیو"}"))
+      close()
+      return@callbackFlow
+    }
+
     // Generate timeline silence files off the main thread; large offsets must
     // never block the UI while the Transformer composition is being assembled.
     val silenceFiles = withContext(Dispatchers.IO) {
@@ -224,15 +248,24 @@ object ExportEngine {
           val editedVideoItems = mainVideoClips.map { clip ->
             val clipTimelineStartMs = clipTimelineCursorMs
             clipTimelineCursorMs += clip.effectiveDurationMs
-            val mediaItem = MediaItem.Builder()
-              .setUri(clip.uri)
-              .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                  .setStartPositionMs(clip.trimStartMs)
-                  .setEndPositionMs(clip.trimEndMs)
-                  .build()
-              )
-              .build()
+            val mediaItem = if (clip.isFreezeFrame) {
+              val stillFile = freezeFrameFiles[clip.id]
+                ?: throw IllegalStateException("Freeze-frame image was not prepared.")
+              MediaItem.Builder()
+                .setUri(Uri.fromFile(stillFile))
+                .setImageDurationMs(clip.effectiveDurationMs)
+                .build()
+            } else {
+              MediaItem.Builder()
+                .setUri(clip.uri)
+                .setClippingConfiguration(
+                  MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.trimStartMs)
+                    .setEndPositionMs(clip.trimEndMs)
+                    .build()
+                )
+                .build()
+            }
 
             val videoEffects = mutableListOf<Effect>()
             if (clip.rotationDegrees != 0 || clip.scale != 1f) {
@@ -376,7 +409,7 @@ object ExportEngine {
             // Media3 1.9 supports per-item speed providers. For uniform speed,
             // this applies the same rate to both the video and its source audio,
             // and keeps the exported duration aligned with VideoClip.effectiveDurationMs.
-            if (clip.speed != 1f) {
+            if (!clip.isFreezeFrame && clip.speed != 1f) {
               val speed = clip.speed.coerceIn(0.2f, 5f)
               editedItemBuilder.setSpeed(object : SpeedProvider {
                 override fun getSpeed(timeUs: Long): Float = speed
@@ -451,6 +484,7 @@ object ExportEngine {
             .addListener(object : Transformer.Listener {
               override fun onCompleted(composition: Composition, result: ExportResult) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
+                freezeFrameFiles.values.forEach { it.delete() }
                 launch(Dispatchers.IO) {
                   val galleryUri = saveToMediaStore(context, outputFile, safeName)
                   val bytes = if (outputFile.exists()) outputFile.length() else result.fileSizeBytes
@@ -469,6 +503,7 @@ object ExportEngine {
 
               override fun onError(composition: Composition, result: ExportResult, exception: ExportException) {
                 pollingRunnable?.let { mainHandler.removeCallbacks(it) }
+                freezeFrameFiles.values.forEach { it.delete() }
                 trySend(ExportState.Error("Transformer export error: ${exception.localizedMessage ?: exception.errorCodeName}"))
                 close()
               }
@@ -503,6 +538,7 @@ object ExportEngine {
           pollingRunnable = runnable
           mainHandler.post(runnable)
         } catch (e: Exception) {
+          freezeFrameFiles.values.forEach { it.delete() }
           trySend(ExportState.Error("Failed to start Media3 Transformer: ${e.localizedMessage}"))
           close()
         }
@@ -708,6 +744,32 @@ object ExportEngine {
       uri.toString()
     } catch (_: Exception) {
       null
+    }
+  }
+
+  private fun extractFreezeFrameImage(context: Context, clip: VideoClip, outputDir: File): File {
+    val retriever = MediaMetadataRetriever()
+    try {
+      retriever.setDataSource(context, Uri.parse(clip.uri))
+      val lastValidMs = (clip.trimEndMs - 1L).coerceAtLeast(clip.trimStartMs)
+      val sourceTimeMs = clip.freezeFrameAtMs.coerceIn(clip.trimStartMs, lastValidMs)
+      val bitmap = retriever.getFrameAtTime(
+        sourceTimeMs * 1000L,
+        MediaMetadataRetriever.OPTION_CLOSEST
+      ) ?: throw IllegalStateException("Could not decode the selected freeze frame.")
+      val imageFile = File(outputDir, "freeze_${clip.id.hashCode()}_${System.currentTimeMillis()}.jpg")
+      try {
+        imageFile.outputStream().buffered().use { output ->
+          if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+            throw IllegalStateException("Could not encode the selected freeze frame.")
+          }
+        }
+      } finally {
+        bitmap.recycle()
+      }
+      return imageFile
+    } finally {
+      retriever.release()
     }
   }
 

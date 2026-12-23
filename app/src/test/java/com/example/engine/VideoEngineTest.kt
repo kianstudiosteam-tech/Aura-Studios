@@ -31,6 +31,22 @@ class VideoEngineTest {
   }
 
   @Test
+  fun freezeFramesUseStillImageExportWhileReverseRemainsUnsupported() {
+    val base = VideoClip(
+      id = "freeze-export",
+      uri = "content://video",
+      title = "Freeze export",
+      sourceDurationMs = 10000L,
+      trimEndMs = 10000L
+    )
+
+    assertTrue(ExportEngine.isClipExportSupported(base.copy(isFreezeFrame = true)))
+    assertTrue(!ExportEngine.isUniformSpeedExportSupported(base.copy(isFreezeFrame = true)))
+    assertTrue(!ExportEngine.isClipExportSupported(base.copy(isFreezeFrame = true, isReversed = true)))
+    assertTrue(!ExportEngine.isClipExportSupported(base.copy(isFreezeFrame = true, speedCurve = SpeedCurveType.HERO_RAMP)))
+  }
+
+  @Test
   fun unsupportedSpeedModesRemainBlockedFromExport() {
     val base = VideoClip(
       id = "speed-export-unsupported",
