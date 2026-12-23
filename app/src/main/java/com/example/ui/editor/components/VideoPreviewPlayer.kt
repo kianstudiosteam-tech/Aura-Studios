@@ -120,6 +120,9 @@ fun VideoPreviewPlayer(
   val activeClip = activeState?.clip
   val clipStartTimelineMs = activeState?.clipStartTimelineMs ?: 0L
   val playbackPositionCallback = rememberUpdatedState(onPlaybackPositionChanged)
+  val latestPlayheadMs = rememberUpdatedState(playheadMs)
+  val latestIsPlaying = rememberUpdatedState(isPlaying)
+  val latestPlaybackActive = rememberUpdatedState(isPlaybackActive)
   val aspectFloat = project.effectiveAspectRatioFloat.coerceIn(0.35f, 2.6f)
   val qualityFactor = remember(previewQuality) {
     EffectCanvasRenderer.particleFactorForQuality(previewQuality)
@@ -166,31 +169,41 @@ fun VideoPreviewPlayer(
     onDispose { audioPlayers.values.forEach { it.release() } }
   }
 
-  LaunchedEffect(project.audioClips, audioPlayers, playheadMs, isPlaying, isPlaybackActive) {
-    project.audioClips.forEach { audioClip ->
-      val player = audioPlayers[audioClip.id] ?: return@forEach
-      val startMs = audioClip.timelineStartMs
-      val endMs = startMs + audioClip.effectiveDurationMs
-      val isInsideClip = playheadMs >= startMs && playheadMs < endMs
-      val localTimelineMs = (playheadMs - startMs).coerceIn(0L, audioClip.effectiveDurationMs)
-      val fadeIn = if (audioClip.fadeInMs > 0L) {
-        (localTimelineMs.toFloat() / audioClip.fadeInMs).coerceIn(0f, 1f)
-      } else 1f
-      val remainingMs = (audioClip.effectiveDurationMs - localTimelineMs).coerceAtLeast(0L)
-      val fadeOut = if (audioClip.fadeOutMs > 0L) {
-        (remainingMs.toFloat() / audioClip.fadeOutMs).coerceIn(0f, 1f)
-      } else 1f
-      player.volume = audioClip.volume.coerceIn(0f, 1f) * minOf(fadeIn, fadeOut)
+  // Keep the audio sync loop alive instead of cancelling/restarting it on
+  // every playhead frame. Recreating ExoPlayer work at 30-60 fps caused avoidable
+  // scheduling pressure and could make long multi-track timelines stutter.
+  LaunchedEffect(project.audioClips, audioPlayers) {
+    while (true) {
+      val timelinePositionMs = latestPlayheadMs.value
+      val shouldPlay = latestIsPlaying.value && latestPlaybackActive.value
+      project.audioClips.forEach { audioClip ->
+        val player = audioPlayers[audioClip.id] ?: return@forEach
+        val startMs = audioClip.timelineStartMs
+        val endMs = startMs + audioClip.effectiveDurationMs
+        val isInsideClip = timelinePositionMs >= startMs && timelinePositionMs < endMs
+        val localTimelineMs = (timelinePositionMs - startMs).coerceIn(0L, audioClip.effectiveDurationMs)
+        val fadeIn = if (audioClip.fadeInMs > 0L) {
+          (localTimelineMs.toFloat() / audioClip.fadeInMs).coerceIn(0f, 1f)
+        } else 1f
+        val remainingMs = (audioClip.effectiveDurationMs - localTimelineMs).coerceAtLeast(0L)
+        val fadeOut = if (audioClip.fadeOutMs > 0L) {
+          (remainingMs.toFloat() / audioClip.fadeOutMs).coerceIn(0f, 1f)
+        } else 1f
+        player.volume = audioClip.volume.coerceIn(0f, 1f) * minOf(fadeIn, fadeOut)
 
-      if (!isInsideClip) {
-        if (player.isPlaying) player.pause()
-      } else {
-        val expectedPosition = localTimelineMs
-        if (kotlin.math.abs(player.currentPosition - expectedPosition) > 300L) {
-          player.seekTo(expectedPosition)
+        if (!isInsideClip || !shouldPlay) {
+          if (player.isPlaying) {
+            player.pause()
+            if (!isInsideClip) player.seekTo(0L)
+          }
+        } else {
+          if (kotlin.math.abs(player.currentPosition - localTimelineMs) > 180L) {
+            player.seekTo(localTimelineMs)
+          }
+          if (!player.isPlaying) player.play()
         }
-        if (isPlaying && isPlaybackActive) player.play() else player.pause()
       }
+      kotlinx.coroutines.delay(if (shouldPlay) 80L else 160L)
     }
   }
 
