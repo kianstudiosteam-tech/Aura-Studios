@@ -671,18 +671,18 @@ object ExportEngine {
 
               override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
                 val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
-                  ?: return StaticOverlaySettings.Builder().build()
+                  ?: return StaticStaticOverlaySettings.Builder().build()
                 val timeMs = presentationTimeUs / 1000L
                 val activeLayer = secondaryVideoClips.firstOrNull { clip ->
                   clip.trackIndex == trackIndex &&
                     timeMs >= clip.timelineStartMs &&
                     timeMs < clip.timelineStartMs + clip.effectiveDurationMs
-                } ?: return OverlaySettings.Builder().setAlphaScale(0f).build()
+                } ?: return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
                 val pipScale = (0.34f * activeLayer.scale.coerceIn(0.25f, 2.5f)).coerceIn(0.08f, 0.85f)
                 val position = pipPositions[activeLayer.id] ?: (0.72f to 0.78f)
                 val anchorX = position.first * 2f - 1f
                 val anchorY = 1f - position.second * 2f
-                return OverlaySettings.Builder()
+                return StaticOverlaySettings.Builder()
                   .setScale(pipScale, pipScale)
                   .setOverlayFrameAnchor(0f, 0f)
                   .setBackgroundFrameAnchor(anchorX, anchorY)
