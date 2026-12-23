@@ -1,6 +1,8 @@
 package com.example.ui.editor.components
 
 import android.net.Uri
+import android.view.LayoutInflater
+import com.example.R
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -581,9 +583,7 @@ fun VideoPreviewPlayer(
           if (isRealDeviceMedia) {
             AndroidView(
               factory = { ctx ->
-                PlayerView(ctx).apply {
-                  useController = false
-                  setUseTextureView(true)
+                (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView).apply {
                   player = exoPlayer
                 }
               },
