@@ -174,9 +174,12 @@ object ExportEngine {
     val starts = linkedMapOf<String, Long>()
     var cursor = 0L
     clips.forEachIndexed { index, clip ->
-      if (index > 0 && (clip.transitionType == com.example.core.model.TransitionType.CROSSFADE || clip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+      if (index > 0) {
         val previous = clips[index - 1]
-        cursor -= clip.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, clip.effectiveDurationMs))
+        if (previous.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+          previous.transitionType == com.example.core.model.TransitionType.DISSOLVE) {
+          cursor -= previous.transitionDurationMs.coerceIn(1L, minOf(previous.effectiveDurationMs, clip.effectiveDurationMs))
+        }
       }
       starts[clip.id] = cursor
       cursor += clip.effectiveDurationMs
@@ -723,16 +726,17 @@ object ExportEngine {
                   val end = start + mainClip.effectiveDurationMs
                   if (timeMs < start || timeMs >= end) return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
                   var alpha = 1f
-                  val isIncomingTransition = mainClip.transitionType == com.example.core.model.TransitionType.CROSSFADE || mainClip.transitionType == com.example.core.model.TransitionType.DISSOLVE
                   val previousClip = mainVideoClips.getOrNull(mainIndex - 1)
-                  if (isIncomingTransition && previousClip != null) {
-                    val d = mainClip.transitionDurationMs.coerceIn(1L, minOf(previousClip.effectiveDurationMs, mainClip.effectiveDurationMs))
+                  if (previousClip != null && (previousClip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+                      previousClip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+                    val d = previousClip.transitionDurationMs.coerceIn(1L, minOf(previousClip.effectiveDurationMs, mainClip.effectiveDurationMs))
                     if (timeMs < start + d) alpha = ((timeMs - start).toFloat() / d).coerceIn(0f, 1f)
                   }
                   val next = mainVideoClips.getOrNull(mainIndex + 1)
-                  if (next != null && (next.transitionType == com.example.core.model.TransitionType.CROSSFADE || next.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
+                  if (next != null && (mainClip.transitionType == com.example.core.model.TransitionType.CROSSFADE ||
+                      mainClip.transitionType == com.example.core.model.TransitionType.DISSOLVE)) {
                     val nextStart = mainTimelineStarts[next.id] ?: Long.MAX_VALUE
-                    val d = next.transitionDurationMs.coerceIn(1L, minOf(mainClip.effectiveDurationMs, next.effectiveDurationMs))
+                    val d = mainClip.transitionDurationMs.coerceIn(1L, minOf(mainClip.effectiveDurationMs, next.effectiveDurationMs))
                     if (timeMs >= nextStart) alpha = minOf(alpha, (1f - (timeMs - nextStart).toFloat() / d).coerceIn(0f, 1f))
                   }
                   return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
