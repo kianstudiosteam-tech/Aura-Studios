@@ -131,7 +131,7 @@ object VideoEngine {
     val average = when (clip.speedCurve) {
       SpeedCurveType.UNIFORM -> 1.0
       SpeedCurveType.HERO_RAMP -> 1.22
-      SpeedCurveType.BULLET -> 1.51
+      SpeedCurveType.BULLET -> 0.93
       SpeedCurveType.FLASH_IN -> 1.40
       SpeedCurveType.FLASH_OUT -> 1.50
     }
