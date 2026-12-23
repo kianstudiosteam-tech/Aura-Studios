@@ -413,7 +413,14 @@ fun VideoPreviewPlayer(
 
   val activeOverlays = remember(project.overlays, playheadMs) {
     project.overlays.filter { ov ->
-      playheadMs >= ov.timelineStartMs && playheadMs <= (ov.timelineStartMs + ov.durationMs)
+      playheadMs >= ov.timelineStartMs && playheadMs < (ov.timelineStartMs + ov.durationMs)
+    }
+  }
+  val activeSecondaryVideoClips = remember(project.videoClips, playheadMs) {
+    project.videoClips.filter { clip ->
+      clip.trackIndex > 0 && !clip.uri.startsWith("sample://") &&
+        playheadMs >= clip.timelineStartMs &&
+        playheadMs < clip.timelineStartMs + clip.effectiveDurationMs
     }
   }
 
@@ -645,6 +652,25 @@ fun VideoPreviewPlayer(
           )
         }
 
+        // Secondary video tracks are shown as synchronized PIP layers.
+        activeSecondaryVideoClips.forEachIndexed { index, clip ->
+          val layerState = VideoEngine.resolveActiveClip(
+            listOf(clip),
+            (playheadMs - clip.timelineStartMs).coerceAtLeast(0L)
+          )
+          if (layerState != null) {
+            PipVideoOverlay(
+              uri = clip.uri,
+              localTimeMs = layerState.localTimeMs,
+              isPlaying = isPlaying,
+              scale = clip.scale,
+              rotation = clip.rotationDegrees.toFloat(),
+              opacity = clip.opacity,
+              stackIndex = index
+            )
+          }
+        }
+
         // Active overlays are composited as actual media when their source is a URI.
         // PIP videos use an independent player so the main preview clock remains stable.
         activeOverlays.forEach { ov ->
@@ -658,7 +684,8 @@ fun VideoPreviewPlayer(
                 isPlaying = isPlaying,
                 scale = ov.scale,
                 rotation = ov.rotation,
-                opacity = ov.opacity
+                opacity = ov.opacity,
+                stackIndex = 0
               )
             }
             ov.kind == OverlayKind.STICKER && hasMediaUri -> {
@@ -891,7 +918,8 @@ private fun PipVideoOverlay(
   isPlaying: Boolean,
   scale: Float,
   rotation: Float,
-  opacity: Float
+  opacity: Float,
+  stackIndex: Int
 ) {
   val context = LocalContext.current
   val pipPlayer = remember(context, uri) {
@@ -922,7 +950,7 @@ private fun PipVideoOverlay(
         }
       },
       modifier = Modifier
-        .padding(12.dp)
+        .padding(end = 12.dp, bottom = (12 + stackIndex * 92).dp)
         .width(132.dp)
         .aspectRatio(16f / 9f)
         .clip(RoundedCornerShape(10.dp))
