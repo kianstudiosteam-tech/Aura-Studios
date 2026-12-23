@@ -126,6 +126,11 @@ fun VideoPreviewPlayer(
   }
   val activeClip = activeState?.clip
   val clipStartTimelineMs = activeState?.clipStartTimelineMs ?: 0L
+  val transitionProgress = activeState?.transitionProgress ?: 0f
+  val nextTransitionClip = activeState?.nextClip?.takeIf { next ->
+    activeClip?.transitionType in setOf(TransitionType.CROSSFADE, TransitionType.DISSOLVE) &&
+      !next.uri.startsWith("sample://") && !next.isReversed && !next.isFreezeFrame
+  }
   val playbackPositionCallback = rememberUpdatedState(onPlaybackPositionChanged)
   val latestPlayheadMs = rememberUpdatedState(playheadMs)
   val latestIsPlaying = rememberUpdatedState(isPlaying)
@@ -146,6 +151,39 @@ fun VideoPreviewPlayer(
   }
   DisposableEffect(exoPlayer) {
     onDispose { exoPlayer.release() }
+  }
+
+  val transitionPlayer = remember(context) {
+    ExoPlayer.Builder(context).build().apply {
+      repeatMode = Player.REPEAT_MODE_OFF
+      volume = 0f
+    }
+  }
+  DisposableEffect(transitionPlayer) {
+    onDispose { transitionPlayer.release() }
+  }
+  var transitionPlayerClipId by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(nextTransitionClip?.id, nextTransitionClip?.uri, nextTransitionClip?.trimStartMs,
+    transitionProgress, activeClip?.transitionDurationMs, isPlaying, isPlaybackActive) {
+    val incoming = nextTransitionClip
+    if (incoming == null) {
+      transitionPlayer.pause()
+      transitionPlayerClipId = null
+    } else {
+      if (transitionPlayerClipId != incoming.id) {
+        transitionPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(incoming.uri)))
+        transitionPlayer.prepare()
+        transitionPlayerClipId = incoming.id
+      }
+      val incomingOffsetMs = (transitionProgress * (activeClip?.transitionDurationMs ?: 0L) *
+        incoming.speed.coerceIn(0.2f, 5f)).toLong()
+      val targetMs = (incoming.trimStartMs + incomingOffsetMs)
+        .coerceIn(incoming.trimStartMs, incoming.trimEndMs.coerceAtLeast(incoming.trimStartMs))
+      if (kotlin.math.abs(transitionPlayer.currentPosition - targetMs) > 80L) transitionPlayer.seekTo(targetMs)
+      transitionPlayer.setPlaybackSpeed(incoming.speed.coerceIn(0.2f, 5f))
+      if (isPlaying && isPlaybackActive && transitionProgress > 0f) transitionPlayer.play()
+      else transitionPlayer.pause()
+    }
   }
 
   // Independent audio-track players are required for multi-track timeline preview.
@@ -444,6 +482,18 @@ fun VideoPreviewPlayer(
         .border(1.dp, StudioCardBorder, RoundedCornerShape(10.dp)),
       contentAlignment = Alignment.Center
     ) {
+      if (nextTransitionClip != null && transitionProgress > 0f) {
+        AndroidView(
+          factory = { ctx ->
+            PlayerView(ctx).apply {
+              useController = false
+              player = transitionPlayer
+            }
+          },
+          modifier = Modifier.fillMaxSize()
+        )
+      }
+
       if (activeClip != null) {
         val transitionProgress = activeState.transitionProgress
         val transitionType = activeClip.transitionType
