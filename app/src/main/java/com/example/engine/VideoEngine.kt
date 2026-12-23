@@ -349,8 +349,10 @@ object VideoEngine {
       val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 10000L
       val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1080
       val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1920
-      val thumb = retriever.getFrameAtTime(duration * 250L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-      ProbedMediaMetadata(duration.coerceAtLeast(500L), width, height, thumb)
+      // Import only lightweight metadata. Decoding a full-resolution frame here is
+      // unnecessary (the picker never uses this thumbnail) and can exhaust memory or
+      // crash native codec code on high-resolution/device-specific videos.
+      ProbedMediaMetadata(duration.coerceAtLeast(500L), width, height, null)
     } catch (_: Exception) {
       ProbedMediaMetadata(durationMs = 10000L, width = 1080, height = 1920, thumbnail = null)
     } finally {
