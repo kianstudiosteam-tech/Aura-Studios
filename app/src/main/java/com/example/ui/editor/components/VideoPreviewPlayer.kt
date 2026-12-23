@@ -963,17 +963,36 @@ private fun PipVideoOverlay(
     pipPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)), localTimeMs)
     pipPlayer.prepare()
   }
-  LaunchedEffect(pipPlayer, localTimeMs, isPlaying, isReversed, isFreezeFrame) {
-    if (isReversed || isFreezeFrame) {
+  val latestLocalTimeMs = androidx.compose.runtime.rememberUpdatedState(localTimeMs)
+  LaunchedEffect(pipPlayer, isPlaying, isReversed, isFreezeFrame) {
+    if (isPlaying && isReversed) {
+      // Reverse PIP uses sparse seeks; do not run the decoder forward.
       pipPlayer.pause()
-      if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 45L) {
-        pipPlayer.seekTo(localTimeMs)
+      while (true) {
+        val targetMs = latestLocalTimeMs.value
+        if (kotlin.math.abs(pipPlayer.currentPosition - targetMs) > 45L) {
+          pipPlayer.seekTo(targetMs)
+        }
+        kotlinx.coroutines.delay(80L)
+      }
+    } else if (isPlaying && !isFreezeFrame) {
+      pipPlayer.play()
+      while (true) {
+        val targetMs = latestLocalTimeMs.value
+        if (kotlin.math.abs(pipPlayer.currentPosition - targetMs) > 180L) {
+          pipPlayer.seekTo(targetMs)
+        }
+        if (!pipPlayer.isPlaying) pipPlayer.play()
+        kotlinx.coroutines.delay(100L)
       }
     } else {
-      if (kotlin.math.abs(pipPlayer.currentPosition - localTimeMs) > 180L) {
-        pipPlayer.seekTo(localTimeMs)
+      pipPlayer.pause()
+      androidx.compose.runtime.snapshotFlow { latestLocalTimeMs.value }.collect { targetMs ->
+        val thresholdMs = if (isFreezeFrame || isReversed) 45L else 180L
+        if (kotlin.math.abs(pipPlayer.currentPosition - targetMs) > thresholdMs) {
+          pipPlayer.seekTo(targetMs)
+        }
       }
-      if (isPlaying) pipPlayer.play() else pipPlayer.pause()
     }
   }
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
