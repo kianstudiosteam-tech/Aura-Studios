@@ -314,6 +314,7 @@ fun VideoPreviewPlayer(
     isRealDeviceMedia,
     activeClip?.id,
     activeClip?.trimStartMs,
+    activeClip?.trimEndMs,
     activeClip?.speed,
     clipStartTimelineMs
   ) {
