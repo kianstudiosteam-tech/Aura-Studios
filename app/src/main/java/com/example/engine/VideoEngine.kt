@@ -93,6 +93,27 @@ object VideoEngine {
   }
 
   /**
+   * Returns the instantaneous source playback rate required to follow the same
+   * normalized speed curve used by resolveActiveClip. The editor's timer remains
+   * authoritative for non-uniform curves, while ExoPlayer follows this rate so
+   * it does not repeatedly seek back to the timeline on every frame.
+   */
+  fun playbackSpeedAtTimelinePosition(clip: VideoClip, timelineOffsetMs: Long): Float {
+    val totalMs = clip.effectiveDurationMs.coerceAtLeast(1L)
+    val p = (timelineOffsetMs.toDouble() / totalMs.toDouble()).coerceIn(0.0, 1.0)
+    val (instantaneous, average) = when (clip.speedCurve) {
+      SpeedCurveType.UNIFORM -> 1.0 to 1.0
+      SpeedCurveType.HERO_RAMP -> (if (p < 0.35) 1.55 else if (p < 0.65) 0.45 else 1.55) to 1.22
+      SpeedCurveType.BULLET -> (if (p < 0.20) 1.80 else if (p < 0.80) 0.35 else 1.80) to 0.93
+      SpeedCurveType.FLASH_IN -> (2.0 - 1.2 * p) to 1.40
+      SpeedCurveType.FLASH_OUT -> (0.8 + 1.4 * p) to 1.50
+    }
+    return (clip.speed.toDouble() * instantaneous / average)
+      .toFloat()
+      .coerceIn(0.2f, 5f)
+  }
+
+  /**
    * Converts timeline time to source-media time by integrating the speed curve.
    * Multiplying elapsed time by the instantaneous speed is incorrect for ramps:
    * it makes scrubbing jump to the wrong source frame and causes playback drift.
