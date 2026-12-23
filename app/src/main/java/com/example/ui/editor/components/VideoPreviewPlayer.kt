@@ -128,7 +128,8 @@ fun VideoPreviewPlayer(
   val clipStartTimelineMs = activeState?.clipStartTimelineMs ?: 0L
   val transitionProgress = activeState?.transitionProgress ?: 0f
   val nextTransitionClip = activeState?.nextClip?.takeIf { next ->
-    activeClip?.transitionType in setOf(TransitionType.CROSSFADE, TransitionType.DISSOLVE) &&
+    (activeClip?.transitionType == TransitionType.CROSSFADE ||
+      activeClip?.transitionType == TransitionType.DISSOLVE) &&
       !next.uri.startsWith("sample://") && !next.isReversed && !next.isFreezeFrame
   }
   val playbackPositionCallback = rememberUpdatedState(onPlaybackPositionChanged)
