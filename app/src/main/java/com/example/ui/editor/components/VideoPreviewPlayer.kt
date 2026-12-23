@@ -76,6 +76,7 @@ import com.example.core.model.Project
 import com.example.core.model.TextAlignMode
 import com.example.core.model.TextAnimType
 import com.example.core.model.TransitionType
+import com.example.core.model.TrackKind
 import com.example.core.model.VideoEffectItem
 import com.example.engine.EffectCanvasRenderer
 import com.example.engine.EffectCanvasRenderer.drawAuraEffects
@@ -172,7 +173,7 @@ fun VideoPreviewPlayer(
   // Keep the audio sync loop alive instead of cancelling/restarting it on
   // every playhead frame. Recreating ExoPlayer work at 30-60 fps caused avoidable
   // scheduling pressure and could make long multi-track timelines stutter.
-  LaunchedEffect(project.audioClips, audioPlayers) {
+  LaunchedEffect(project.audioClips, project.tracks, audioPlayers) {
     while (true) {
       val timelinePositionMs = latestPlayheadMs.value
       val shouldPlay = latestIsPlaying.value && latestPlaybackActive.value
@@ -189,7 +190,12 @@ fun VideoPreviewPlayer(
         val fadeOut = if (audioClip.fadeOutMs > 0L) {
           (remainingMs.toFloat() / audioClip.fadeOutMs).coerceIn(0f, 1f)
         } else 1f
-        player.volume = audioClip.volume.coerceIn(0f, 1f) * minOf(fadeIn, fadeOut)
+        val audioTrack = project.tracks.firstOrNull {
+          it.kind == TrackKind.AUDIO && it.trackIndex == audioClip.trackIndex
+        }
+        val trackGain = if (audioTrack?.isMuted == true) 0f
+          else (audioTrack?.volume ?: 1f).coerceIn(0f, 1f)
+        player.volume = audioClip.volume.coerceIn(0f, 1f) * trackGain * minOf(fadeIn, fadeOut)
 
         if (!isInsideClip || !shouldPlay) {
           if (player.isPlaying) {
@@ -245,9 +251,14 @@ fun VideoPreviewPlayer(
     }
   }
 
-  LaunchedEffect(activeClip?.volume, isRealDeviceMedia, isPlaybackActive) {
+  LaunchedEffect(activeClip?.volume, activeClip?.trackIndex, project.tracks, isRealDeviceMedia, isPlaybackActive) {
+    val videoTrack = project.tracks.firstOrNull {
+      it.kind == TrackKind.VIDEO && it.trackIndex == (activeClip?.trackIndex ?: 0)
+    }
+    val trackGain = if (videoTrack?.isMuted == true) 0f
+      else (videoTrack?.volume ?: 1f).coerceIn(0f, 1f)
     exoPlayer.volume = if (isRealDeviceMedia && isPlaybackActive) {
-      (activeClip?.volume ?: 0f).coerceIn(0f, 1f)
+      (activeClip?.volume ?: 0f).coerceIn(0f, 1f) * trackGain
     } else {
       0f
     }
