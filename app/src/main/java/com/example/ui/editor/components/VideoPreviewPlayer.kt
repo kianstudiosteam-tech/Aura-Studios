@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -687,6 +688,8 @@ fun VideoPreviewPlayer(
               rotation = clip.rotationDegrees.toFloat(),
               opacity = clip.opacity,
               stackIndex = index,
+              positionX = (0.72f + clip.offsetX * 0.35f).coerceIn(0f, 1f),
+              positionY = (0.78f + clip.offsetY * 0.35f).coerceIn(0f, 1f),
               isReversed = clip.isReversed,
               isFreezeFrame = clip.isFreezeFrame
             )
@@ -708,6 +711,8 @@ fun VideoPreviewPlayer(
                 rotation = ov.rotation,
                 opacity = ov.opacity,
                 stackIndex = 0,
+                positionX = ov.positionX,
+                positionY = ov.positionY,
                 isReversed = false,
                 isFreezeFrame = false
               )
@@ -944,6 +949,8 @@ private fun PipVideoOverlay(
   rotation: Float,
   opacity: Float,
   stackIndex: Int,
+  positionX: Float,
+  positionY: Float,
   isReversed: Boolean,
   isFreezeFrame: Boolean
 ) {
@@ -995,7 +1002,9 @@ private fun PipVideoOverlay(
       }
     }
   }
-  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val targetX = positionX.coerceIn(0f, 1f)
+    val targetY = (positionY + stackIndex * 0.10f).coerceIn(0f, 1f)
     AndroidView(
       factory = { ctx ->
         PlayerView(ctx).apply {
@@ -1004,7 +1013,10 @@ private fun PipVideoOverlay(
         }
       },
       modifier = Modifier
-        .padding(end = 12.dp, bottom = (12 + stackIndex * 92).dp)
+        .offset(
+          x = maxWidth * targetX - 66.dp,
+          y = maxHeight * targetY - 37.dp
+        )
         .width(132.dp)
         .aspectRatio(16f / 9f)
         .clip(RoundedCornerShape(10.dp))

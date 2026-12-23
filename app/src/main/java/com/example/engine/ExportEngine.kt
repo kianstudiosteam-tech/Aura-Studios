@@ -185,10 +185,39 @@ object ExportEngine {
     val outputFile = File(outputDir, "${safeName}_${System.currentTimeMillis()}.mp4")
 
     val mainVideoClips = project.videoClips.filter { it.trackIndex == 0 }
-    val secondaryVideoClips = project.videoClips.filter { it.trackIndex > 0 }
+    val secondaryTrackClips = project.videoClips.filter { it.trackIndex > 0 }
+    val pipOverlayItems = project.overlays.filter { it.kind == OverlayKind.PIP_VIDEO }
+    val maxTrackIndex = project.videoClips.maxOfOrNull { it.trackIndex } ?: 0
+    val pipOverlayClips = pipOverlayItems.mapIndexed { index, overlay ->
+      val durationMs = overlay.durationMs.coerceAtLeast(100L)
+      VideoClip(
+        id = overlay.id,
+        uri = overlay.symbolOrUri,
+        title = overlay.label,
+        sourceDurationMs = durationMs,
+        trimStartMs = 0L,
+        trimEndMs = durationMs,
+        trackIndex = maxTrackIndex + index + 1,
+        timelineStartMs = overlay.timelineStartMs,
+        scale = overlay.scale,
+        rotationDegrees = overlay.rotation.toInt(),
+        opacity = overlay.opacity
+      )
+    }
+    val secondaryVideoClips = secondaryTrackClips + pipOverlayClips
+    val pipPositions = buildMap {
+      secondaryTrackClips.forEach { clip ->
+        put(clip.id, (0.72f + clip.offsetX * 0.35f).coerceIn(0f, 1f) to
+          (0.78f + clip.offsetY * 0.35f).coerceIn(0f, 1f))
+      }
+      pipOverlayItems.forEach { overlay ->
+        put(overlay.id, overlay.positionX.coerceIn(0f, 1f) to overlay.positionY.coerceIn(0f, 1f))
+      }
+    }
     val mainVideoDurationMs = mainVideoClips.sumOf { it.effectiveDurationMs }
     val hasOnlyRealFiles = mainVideoClips.isNotEmpty() &&
-      project.videoClips.all { !it.uri.startsWith("sample://") }
+      (project.videoClips.map { it.uri } + pipOverlayItems.map { it.symbolOrUri })
+        .all { !it.startsWith("sample://") }
 
     // sample:// entries are editor placeholders, not decodable media files.
     // The old fallback silently exported a generated gradient/title card and
@@ -219,8 +248,7 @@ object ExportEngine {
         audioClip.eqTrebleDb != 0f || audioClip.noiseReduction
     }
     val unsupportedOverlays = project.overlays.any { overlay ->
-      overlay.kind == OverlayKind.PIP_VIDEO ||
-        !(overlay.symbolOrUri.startsWith("content://") || overlay.symbolOrUri.startsWith("file://"))
+      !(overlay.symbolOrUri.startsWith("content://") || overlay.symbolOrUri.startsWith("file://"))
     }
     if (unsupportedVideoTracks || unsupportedClipEdits || unsupportedAudioEdits || unsupportedOverlays) {
       trySend(
@@ -249,7 +277,7 @@ object ExportEngine {
     // blocks the editor while opening large image assets.
     val overlayBitmaps = try {
       withContext(Dispatchers.IO) {
-        project.overlays.associate { overlay ->
+        project.overlays.filter { it.kind != OverlayKind.PIP_VIDEO }.associate { overlay ->
           overlay.id to (loadOverlayBitmap(context, overlay.symbolOrUri)
             ?: throw IllegalStateException("Could not decode overlay image: ${overlay.label}"))
         }
@@ -650,11 +678,12 @@ object ExportEngine {
                     timeMs < clip.timelineStartMs + clip.effectiveDurationMs
                 } ?: return OverlaySettings.Builder().setAlphaScale(0f).build()
                 val pipScale = (0.34f * activeLayer.scale.coerceIn(0.25f, 2.5f)).coerceIn(0.08f, 0.85f)
-                val anchorX = (0.72f + activeLayer.offsetX.coerceIn(-1f, 1f) * 0.45f).coerceIn(-1f, 1f)
-                val anchorY = (-0.72f - activeLayer.offsetY.coerceIn(-1f, 1f) * 0.45f).coerceIn(-1f, 1f)
+                val position = pipPositions[activeLayer.id] ?: (0.72f to 0.78f)
+                val anchorX = position.first * 2f - 1f
+                val anchorY = 1f - position.second * 2f
                 return OverlaySettings.Builder()
                   .setScale(pipScale, pipScale)
-                  .setOverlayFrameAnchor(1f, -1f)
+                  .setOverlayFrameAnchor(0f, 0f)
                   .setBackgroundFrameAnchor(anchorX, anchorY)
                   .setAlphaScale(activeLayer.opacity.coerceIn(0f, 1f))
                   .build()
