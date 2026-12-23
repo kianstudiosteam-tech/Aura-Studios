@@ -24,6 +24,8 @@ import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
@@ -117,6 +119,18 @@ sealed interface ExportState {
 
 object ExportEngine {
 
+  /**
+   * Uniform clip speed is supported by Media3's EditedMediaItem SpeedProvider.
+   * Non-uniform curves, reverse playback and freeze frames still need a separate
+   * frame/timestamp mapping pipeline and must not silently export as normal speed.
+   */
+  fun isUniformSpeedExportSupported(clip: VideoClip): Boolean =
+    !clip.isReversed &&
+      !clip.isFreezeFrame &&
+      clip.speed.isFinite() &&
+      clip.speed in 0.2f..5f &&
+      clip.speedCurve == com.example.core.model.SpeedCurveType.UNIFORM
+
   fun estimateFileSizeMb(durationSeconds: Float, bitrateMbps: Float, audioKbps: Int = 320): Float {
     val videoMb = (durationSeconds * bitrateMbps) / 8f
     val audioMb = (durationSeconds * (audioKbps / 1000f)) / 8f
@@ -153,8 +167,7 @@ object ExportEngine {
 
     val unsupportedVideoTracks = project.videoClips.any { it.trackIndex != 0 }
     val unsupportedClipEdits = mainVideoClips.any { clip ->
-      clip.isReversed || clip.isFreezeFrame || clip.speed != 1f ||
-        clip.speedCurve != com.example.core.model.SpeedCurveType.UNIFORM ||
+      !isUniformSpeedExportSupported(clip) ||
         clip.opacity != 1f || clip.offsetX != 0f || clip.offsetY != 0f ||
         clip.keyframes.isNotEmpty() || clip.maskType != com.example.core.model.MaskType.NONE ||
         clip.chromaKey.enabled || clip.cropLeft != 0f || clip.cropTop != 0f ||
@@ -355,10 +368,22 @@ object ExportEngine {
                 )
               )
             }
-            EditedMediaItem.Builder(mediaItem)
+            val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
               .setEffects(androidx.media3.transformer.Effects(sourceAudioProcessors, videoEffects))
               .setRemoveAudio(effectiveVideoVolume <= 0.01f)
-              .build()
+              .setFrameRate(settings.fps.coerceIn(24, 60))
+
+            // Media3 1.9 supports per-item speed providers. For uniform speed,
+            // this applies the same rate to both the video and its source audio,
+            // and keeps the exported duration aligned with VideoClip.effectiveDurationMs.
+            if (clip.speed != 1f) {
+              val speed = clip.speed.coerceIn(0.2f, 5f)
+              editedItemBuilder.setSpeed(object : SpeedProvider {
+                override fun getSpeed(timeUs: Long): Float = speed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+              })
+            }
+            editedItemBuilder.build()
           }
 
           val videoSeq = EditedMediaItemSequence.withVideoFrom(editedVideoItems)
