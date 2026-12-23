@@ -671,7 +671,7 @@ object ExportEngine {
 
               override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
                 val trackIndex = secondaryTrackIndexes.getOrNull(inputId)
-                  ?: return StaticStaticOverlaySettings.Builder().build()
+                  ?: return StaticOverlaySettings.Builder().build()
                 val timeMs = presentationTimeUs / 1000L
                 val activeLayer = secondaryVideoClips.firstOrNull { clip ->
                   clip.trackIndex == trackIndex &&
