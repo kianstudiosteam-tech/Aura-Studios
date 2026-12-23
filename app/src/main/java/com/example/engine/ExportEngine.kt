@@ -157,6 +157,7 @@ object ExportEngine {
         clip.trackIndex > 0 &&
           clip.timelineStartMs >= 0L &&
           clip.timelineStartMs + clip.effectiveDurationMs <= mainDurationMs &&
+          !clip.isReversed &&
           isClipExportSupported(clip) &&
           clip.keyframes.isEmpty() &&
           !clip.chromaKey.enabled &&
@@ -723,8 +724,9 @@ object ExportEngine {
                   if (timeMs < start || timeMs >= end) return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
                   var alpha = 1f
                   val isIncomingTransition = mainClip.transitionType == com.example.core.model.TransitionType.CROSSFADE || mainClip.transitionType == com.example.core.model.TransitionType.DISSOLVE
-                  if (isIncomingTransition) {
-                    val d = mainClip.transitionDurationMs.coerceIn(1L, mainClip.effectiveDurationMs)
+                  val previousClip = mainVideoClips.getOrNull(mainIndex - 1)
+                  if (isIncomingTransition && previousClip != null) {
+                    val d = mainClip.transitionDurationMs.coerceIn(1L, minOf(previousClip.effectiveDurationMs, mainClip.effectiveDurationMs))
                     if (timeMs < start + d) alpha = ((timeMs - start).toFloat() / d).coerceIn(0f, 1f)
                   }
                   val next = mainVideoClips.getOrNull(mainIndex + 1)
