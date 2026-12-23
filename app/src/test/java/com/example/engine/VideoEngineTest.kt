@@ -414,7 +414,9 @@ class VideoEngineTest {
       uri = "first",
       title = "First",
       sourceDurationMs = 4000L,
-      trimEndMs = 4000L
+      trimEndMs = 4000L,
+      transitionType = com.example.core.model.TransitionType.CROSSFADE,
+      transitionDurationMs = 800L
     )
     val second = VideoClip(
       id = "second",
@@ -422,17 +424,15 @@ class VideoEngineTest {
       title = "Second",
       sourceDurationMs = 3000L,
       trimEndMs = 3000L,
-      transitionType = com.example.core.model.TransitionType.CROSSFADE,
-      transitionDurationMs = 800L
+      transitionType = com.example.core.model.TransitionType.DISSOLVE,
+      transitionDurationMs = 500L
     )
     val third = VideoClip(
       id = "third",
       uri = "third",
       title = "Third",
       sourceDurationMs = 2000L,
-      trimEndMs = 2000L,
-      transitionType = com.example.core.model.TransitionType.DISSOLVE,
-      transitionDurationMs = 500L
+      trimEndMs = 2000L
     )
     val starts = ExportEngine.calculateMainClipTimelineStarts(listOf(first, second, third))
     assertEquals(0L, starts["first"])
